@@ -71,6 +71,42 @@ def _session_matches(uid: str | None, epoch: str | None) -> bool:
     """Server-side revocation check: cookie epoch must match the user row."""
     return bool(uid and epoch) and _session_epoch(uid) == epoch
 
+import time
+from collections import defaultdict, deque
+from fastapi import Depends
+
+
+class RateLimiter:
+    def __init__(self, max_calls: int, window_s: int):
+        self.max_calls = max_calls
+        self.window_s = window_s
+        self._hits: dict[str, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> int:
+        """0 se permitido, senão segundos a esperar."""
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[key]
+            while q and now - q[0] > self.window_s:
+                q.popleft()
+            if len(q) >= self.max_calls:
+                return int(self.window_s - (now - q[0])) + 1
+            q.append(now)
+            return 0
+
+
+chat_limiter = RateLimiter(max_calls=20, window_s=60)
+
+_chat_slots: dict[str, threading.Semaphore] = defaultdict(lambda: threading.Semaphore(2))
+
+
+def limit_chat(request: Request):
+    uid = _uid(request)
+    wait = chat_limiter.check(uid)
+    if wait:
+        raise HTTPException(429, "too_many_requests", headers={"Retry-After": str(wait)})
+
 
 class PrefixMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
@@ -655,7 +691,7 @@ def create_chat_session(request: Request, body: dict) -> dict:
     return {**chat, "id": chat["chat_id"]}
 
 
-@app.post("/chat-messages/")
+@app.post("/chat-messages/", dependencies=[Depends(limit_chat)])
 def send_chat_message(req: ChatMessageReq, request: Request) -> dict:
     query = req.content
     lang = _user_lang(request)
@@ -962,7 +998,7 @@ def _source_files(request: Request, sources: list) -> list[dict[str, str]]:
     return files
 
 
-@app.post("/chat-messages/stream/")
+@app.post("/chat-messages/stream/", dependencies=[Depends(limit_chat)])
 def stream_chat_message(req: ChatMessageReq, request: Request) -> StreamingResponse:
     query = req.content
     lang = _user_lang(request)
