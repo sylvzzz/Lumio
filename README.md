@@ -19,21 +19,22 @@ Lumio brings your productivity tools together into one clean, Apple-inspired wor
 ## Features
 
 - **Notes, documents, calendar and tasks** in a single workspace, with a global search
-- **AI assistant (RAG)** available as a side panel on every page and on its own page:
-  - answers questions using your documents, notes, tasks and calendar
-  - streams the answer as it is generated
-  - shows which documents were used as sources
-  - keeps your chat history
+- **AI workspace agent** available as a side panel on every page and on its own page:
+  - answers questions using documents and workspace data, with BM25 retrieval for document excerpts
+  - searches notes, tasks and events, checks availability and calculates task productivity
+  - prepares editable, multi-action proposals and executes selected changes only after explicit confirmation
+  - renders live workspace cards, calendars, charts, checklists, timelines and forms in conversations
+  - reports operational progress through SSE, persists structured responses and supports confirmed undo
 - **Documents**: upload `.pdf`, `.docx`, `.md` and `.txt` files, organize them in folders, preview and download them
 - **Calendar**: create, edit and delete events, including all-day events and time zones
-- **Tasks**: pending and completed lists
+- **Tasks**: pending and completed lists, priorities and due dates
 - **Google login** with an allow-list of authorized emails
 - **Landing page** for visitors and an **onboarding** on first use
 - **Settings**
   - Profile: name, age and gender
   - Appearance: light, dark or system theme
   - Language: Portuguese or English
-  - API key: choose your provider (Groq, OpenAI or DeepSeek) and update your key at any time
+  - API key: choose your provider (Groq, OpenAI or DeepSeek) and update your encrypted, user-specific key at any time
 - **Inbox**: placeholder page for now, email integration is not implemented yet
 
 ## How it works
@@ -49,7 +50,7 @@ Browser ──▶ nginx (HTTPS :443) ──┬──▶ React app (static :80)
 1. You sign in with Google. Only emails listed in `ALLOWED_EMAILS` are accepted.
 2. Notes, tasks, events and chats are stored in **PostgreSQL**. Every query runs under **row-level security**, so each user only sees their own rows.
 3. Uploaded documents are split into chunks and indexed with **BM25**. Each user has their own files and index, plus a small shared knowledge base about how to use Lumio.
-4. When you ask the assistant something, the backend retrieves the most relevant chunks, adds a summary of your agenda, tasks, notes and documents, and sends everything to the LLM. The answer is streamed back (Server-Sent Events) together with its sources.
+4. The backend classifies the request before retrieving untrusted content, retrieves relevant BM25 document excerpts and lets the model call bounded, typed read tools. Changes are persisted as proposals. The authenticated approval endpoint validates the revision, locks and verifies affected entities, then applies the selected actions in PostgreSQL savepoints. Responses, progress and confirmed results are delivered through SSE.
 
 The AI features need an API key from a supported provider. Without one, the rest of the workspace keeps working.
 
@@ -169,7 +170,55 @@ All routes are served under `/api`. Everything except `/login`, `/auth/callback`
 | User | `GET/POST/PUT /user/`, `POST /api-key/` |
 | Search | `GET /search/?q=` |
 
-The streaming endpoint emits Server-Sent Events: `sources`, `delta`, `done` and `error`.
+The chat streaming endpoint emits `status`, `sources`, `delta`, `done` and `error` events. The approval stream emits `status`, `done` and `error`; success results are published after the database transaction commits.
+
+## Workspace agent
+
+### Architecture and approval contract
+
+- `backend/agent.py` orchestrates the model and workspace tools. `backend/src/assistant/schema.py`, `provider.py` and `tools.py` define validated contracts, native tool calling, schema/JSON fallback and authorized read operations. Provider requests have a time budget and a maximum number of tool calls.
+- `backend/src/assistant/plans.py` stores immutable action parameters, revisions, dependencies, before/after snapshots and actual results under the authenticated user's PostgreSQL RLS policy. Confirmations expire after 30 minutes. Approving sends only the plan revision and selected action IDs; edits generate a new revision. Approval uses transaction locks and per-action savepoints, returning individual success, failure and skipped states. Undo creates a new proposal and checks for later changes to the entity.
+- `frontend/src/components/assistant/GenerativeMessage.tsx` maps versioned structured blocks to allowlisted React components. `frontend/src/lib/assistant.ts` validates incoming blocks and plans. Entity cards and calendars read the same TanStack Query caches as the main workspace. The chat action dispatcher invalidates those caches after operations.
+- Provider keys saved in Settings are encrypted with a key derived from `SESSION_SECRET` and scoped to the current user. Existing environment variables remain the server's fallback configuration. Rotating `SESSION_SECRET` requires users to re-enter any individually saved provider keys.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/agent/plans/{id}/` | Read a proposal and its actual execution status |
+| POST | `/agent/proposals/` | Prepare a direct chat interaction (idempotent request ID) |
+| PATCH | `/agent/plans/{id}/` | Revise an unexecuted proposal |
+| POST | `/agent/plans/{id}/decision/` | Confirm selected actions or cancel |
+| POST | `/agent/plans/{id}/decision/stream/` | Same approval with operational SSE feedback |
+| POST | `/agent/plans/{id}/undo/` | Prepare a confirmed undo proposal |
+
+### Database migration
+
+`database/migrations/001_assistant.sql` adds the versioned message payload, agent plans, task priorities, due dates and completion timestamps, event update timestamps, and encrypted provider settings. The database container applies the idempotent migration to both new and existing volumes at startup and grants the app role access under RLS. Rebuild and restart with `make app` (existing data is retained). For a manually managed database, apply `database/tools/lumio.sql` only to an empty database, then apply `database/migrations/001_assistant.sql` as the schema owner and grant the existing app role `SELECT, INSERT, UPDATE, DELETE` on `agent_plans`. Older chat messages have a null structured payload and render normally.
+
+### Validate locally
+
+After starting Lumio, sign in, configure a supported provider if needed, and open the Lumio page or chat panel. Try:
+
+1. “Create a note and two tasks for my presentation on Friday.” Review and edit the proposal, deselect one task, and confirm. Check the Notes and Tasks pages.
+2. “Schedule a meeting tomorrow at 15:00 for an hour.” Check the preview and any overlapping events, then confirm. Navigate the real calendar in the response.
+3. Mark a task complete from its chat card, approve the change, then use Undo and approve the reversal.
+4. Ask about productivity this week, reload the page and reopen the conversation. Chart data uses actual task records.
+
+Run the automated tests from the project root (with backend requirements installed and PostgreSQL server tools available):
+
+```bash
+cd frontend
+npm run build
+npm run lint
+node --test tests/assistant-schema.test.mjs
+cd ../backend
+python -m unittest discover -s tests -v
+cd ..
+python backend/tests/run_postgres.py
+```
+
+The PostgreSQL runner creates and stops a disposable cluster, applies the schema and migration twice, and tests with a non-owner app role. The optional browser test uses the built SPA, actual API and database, and a deterministic provider fixture reserved for tests. Install Playwright in the frontend development environment (for example `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`), then run `LUMIO_BROWSER_TEST=1 python backend/tests/run_postgres.py`. `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` may point to an existing installation. No provider key is needed for these tests; live provider behavior can be checked using the manual workflow above.
+
+Task productivity uses the current completed/pending totals and known most recent completion timestamps over the requested period. Tasks completed before the migration have no known completion date until a new completion is recorded; daily charts do not infer those dates. Structured message text and components are published once validated and persisted, while preparation and execution emit operational SSE updates.
 
 ## Project structure
 

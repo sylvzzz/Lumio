@@ -47,10 +47,10 @@ def system_prompt(language: str | None) -> str:
 class Model:
     """Answer questions from retrieved sources using Groq."""
 
-    def __init__(self, model_name: str | None = None) -> None:
+    def __init__(self, model_name: str | None = None, *, api_key: str | None = None, base_url: str | None = None) -> None:
         """Create the Groq/OpenAI client."""
         api_key = (
-            os.environ.get("LLM_API_KEY")
+            api_key or os.environ.get("LLM_API_KEY")
             or os.environ.get("GROQ_API_KEY")
             or os.environ.get("OPENAI_API_KEY")
         )
@@ -58,7 +58,7 @@ class Model:
             raise RuntimeError("LLM_API_KEY or GROQ_API_KEY not set")
 
         self.client = OpenAI(
-            base_url=os.environ.get(
+            base_url=base_url or os.environ.get(
                 "LLM_BASE_URL", "https://api.groq.com/openai/v1"
             ),
             api_key=api_key,

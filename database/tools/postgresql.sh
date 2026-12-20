@@ -40,6 +40,8 @@ SQL
     -v ON_ERROR_STOP=1 \
     -f /docker-entrypoint-initdb.d/lumio.sql
 
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/001_assistant.sql
+
     echo "Granting privileges to app user ..."
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql \
     -h localhost \
@@ -56,6 +58,14 @@ SQL
 
     echo "Stopping temporary PostgreSQL server ..."
 
+    su postgres -c "pg_ctl -D /var/lib/postgresql/data -m fast -w stop"
+else
+    # Existing volumes also need additive migrations. Use a temporary local server.
+    su postgres -c "pg_ctl -D /var/lib/postgresql/data -o '-c listen_addresses=localhost' -w start"
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/001_assistant.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 <<SQL
+GRANT SELECT, INSERT, UPDATE, DELETE ON agent_plans TO "$DB_USER";
+SQL
     su postgres -c "pg_ctl -D /var/lib/postgresql/data -m fast -w stop"
 fi
 

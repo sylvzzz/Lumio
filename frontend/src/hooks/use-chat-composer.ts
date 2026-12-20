@@ -1,265 +1,93 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
+import { useState, useCallback, useMemo, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, type SourceFile } from '@/lib/api'
+import { create } from 'zustand'
+import { api, type ChatMessage, type ChatSession, type SourceFile } from '@/lib/api'
 import { useChatSessions } from '@/hooks/use-chat'
 import { currentLang } from '@/hooks/useUser'
 import { texts } from '@/i18n'
 
-export interface LocalMessage {
-  id: string
-  session: string
-  role: 'user' | 'assistant'
-  content: string
-  sources: unknown[]
-  created_at: string
+export interface LocalMessage extends ChatMessage {
   optimistic?: boolean
   files?: SourceFile[]
   streaming?: boolean
+  status?: string
 }
 
-interface StreamState {
-  id: string
-  buffer: string
-  display: string
-  timer: number | null
-  gateUntil: number
-  done: boolean
-  final: LocalMessage | null
-}
-
-function nextDelay(): number {
-  return 45 + Math.random() * 45
-}
-
-function takePiece(text: string): string {
-  const words = text.length > 240 ? 4 : text.length > 100 ? 2 : 1
-  const match = text.match(new RegExp(`^(?:\\s*\\S+){1,${words}}\\s*`))
-  return match ? match[0] : text
-}
+const useChatSelection = create<{ id: string | null; select: (id: string) => void }>(set => ({
+  id: localStorage.getItem('lumio-chat-session'),
+  select: id => { localStorage.setItem('lumio-chat-session', id); set({ id }) },
+}))
 
 export function useChatComposer() {
   const { data: sessions, isLoading } = useChatSessions()
   const queryClient = useQueryClient()
+  const selected = useChatSelection(s => s.id)
+  const select = useChatSelection(s => s.select)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
-  const [localMessages, setLocalMessages] = useState<LocalMessage[]>([])
-  const streamRef = useRef<StreamState | null>(null)
+  const [pending, setPending] = useState<LocalMessage[]>([])
+  const busy = useRef(false)
+  const currentSession = sessions?.find(s => s.id === selected) ?? sessions?.[0]
 
-  const currentSession = sessions?.[0]
-  const serverMessages: LocalMessage[] = useMemo(
-    () => (currentSession?.messages ?? []).map((m) => ({ ...m, session: m.session })),
-    [currentSession],
-  )
-
-  const messages = useMemo(
-    () => (localMessages.length > 0 ? localMessages : serverMessages),
-    [localMessages, serverMessages],
-  )
-
-  useEffect(() => () => {
-    const state = streamRef.current
-    if (state?.timer !== null && state?.timer !== undefined) {
-      window.clearTimeout(state.timer)
-    }
-    streamRef.current = null
-  }, [])
+  const messages = useMemo<LocalMessage[]>(() => [
+    ...(currentSession?.messages ?? []),
+    ...pending.filter(m => !m.session || m.session === currentSession?.id),
+  ], [currentSession, pending])
 
   const ensureSession = useCallback(async () => {
-    if (currentSession?.id) return currentSession
+    if (currentSession) { select(currentSession.id); return currentSession }
     const session = await api.chat.createSession(texts[currentLang()].newChat)
-    queryClient.invalidateQueries({ queryKey: ['chat-sessions'] })
+    queryClient.setQueryData<ChatSession[]>(['chat-sessions'], old => [session, ...(old ?? [])])
+    select(session.id)
     return session
-  }, [currentSession, queryClient])
+  }, [currentSession, queryClient, select])
 
   const handleSend = useCallback(async (override?: string) => {
-    const text = (override ?? input).trim()
-    if (!text || sending) return
-    setInput('')
+    const content = (override ?? input).trim()
+    if (!content || busy.current) return
+    busy.current = true
     setSending(true)
-
-    const tempId = `temp-${Date.now()}`
-    const optimisticMsg: LocalMessage = {
-      id: tempId,
-      session: currentSession?.id || '',
-      role: 'user',
-      content: text,
-      sources: [],
-      created_at: new Date().toISOString(),
-      optimistic: true,
-    }
-
-    setLocalMessages((prev) => [...(prev.length > 0 ? prev : serverMessages), optimisticMsg])
-
-    let state: StreamState | null = null
-
-    const ensureState = (sessionId: string): StreamState => {
-      if (state) return state
-      const created: StreamState = {
-        id: `stream-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        buffer: '',
-        display: '',
-        timer: null,
-        gateUntil: 0,
-        done: false,
-        final: null,
-      }
-      state = created
-      streamRef.current = created
-      setLocalMessages((prev) => [
-        ...prev,
-        {
-          id: created.id,
-          session: sessionId,
-          role: 'assistant',
-          content: '',
-          sources: [],
-          files: [],
-          created_at: new Date().toISOString(),
-          streaming: true,
-        },
-      ])
-      return created
-    }
-
-    const finish = () => {
-      if (!state) return
-      const current = state
-      if (current.timer !== null) {
-        window.clearTimeout(current.timer)
-        current.timer = null
-      }
-      setLocalMessages((prev) =>
-        prev.map((m) =>
-          m.id === current.id
-            ? {
-                ...m,
-                content: current.final?.content ?? current.display,
-                sources: current.final?.sources ?? m.sources,
-                streaming: false,
-              }
-            : m,
-        ),
-      )
-      if (streamRef.current === current) streamRef.current = null
-      setSending(false)
-      queryClient.invalidateQueries({ queryKey: ['chat-sessions'] })
-    }
-
-    const tick = () => {
-      if (!state || streamRef.current !== state) return
-      const current = state
-      current.timer = null
-      const now = Date.now()
-      if (now < current.gateUntil) {
-        current.timer = window.setTimeout(tick, current.gateUntil - now + nextDelay())
-        return
-      }
-      if (!current.buffer) {
-        if (current.done) finish()
-        return
-      }
-      const piece = takePiece(current.buffer)
-      current.buffer = current.buffer.slice(piece.length)
-      current.display += piece
-      const display = current.display
-      setLocalMessages((prev) =>
-        prev.map((m) => (m.id === current.id ? { ...m, content: display } : m)),
-      )
-      current.timer = window.setTimeout(tick, nextDelay())
-    }
-
-    const schedule = () => {
-      if (!state || state.timer !== null) return
-      state.timer = window.setTimeout(tick, 0)
-    }
-
+    setInput('')
+    const id = crypto.randomUUID()
+    const created_at = new Date().toISOString()
+    setPending([{ id, session: currentSession?.id ?? '', role: 'user', content, sources: [], created_at, optimistic: true }])
     try {
       const session = await ensureSession()
-      ensureState(session.id)
-      await api.chat.streamMessage(
-        session.id,
-        text,
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
-        {
-          onSources: (files) => {
-            const current = ensureState(session.id)
-            current.gateUntil = Date.now() + Math.min(1400, files.length * 320 + 280)
-            setLocalMessages((prev) =>
-              prev.map((m) => (m.id === current.id ? { ...m, files } : m)),
-            )
-          },
-          onDelta: (delta) => {
-            const current = ensureState(session.id)
-            current.buffer += delta
-            schedule()
-          },
-          onDone: (response) => {
-            const current = ensureState(session.id)
-            current.final = response.ai_response as LocalMessage
-            current.done = true
-            if (!current.buffer) finish()
-            else schedule()
-          },
-          onError: () => {
-            const current = ensureState(session.id)
-            current.final = {
-              ...(current.final ?? {
-                id: current.id,
-                session: session.id,
-                role: 'assistant',
-                content: '',
-                sources: [],
-                created_at: new Date().toISOString(),
-              }),
-              content: current.display || texts[currentLang()].streamError,
-            }
-            current.done = true
-            current.buffer = ''
-            finish()
-          },
+      const assistantId = crypto.randomUUID()
+      const update = (patch: Partial<LocalMessage>) => setPending(old => old.map(m => m.id === assistantId ? { ...m, ...patch } : m))
+      setPending(old => [...old.map(m => ({ ...m, session: session.id })), { id: assistantId, session: session.id, role: 'assistant', content: '', sources: [], created_at, streaming: true }])
+      let complete = false
+      let answer = ''
+      let error = ''
+      await api.chat.streamMessage(session.id, content, Intl.DateTimeFormat().resolvedOptions().timeZone, {
+        onStatus: status => update({ status }),
+        onSources: files => update({ files }),
+        onDelta: delta => { answer += delta; update({ content: answer, status: undefined }) },
+        onDone: response => {
+          complete = true
+          queryClient.setQueryData<ChatSession[]>(['chat-sessions'], old => old?.map(s => s.id === session.id ? { ...s, messages: [...s.messages, response.user, response.ai_response] } : s))
+          setPending([])
         },
-      )
-    } catch (e) {
-      console.error('Failed to send message', e)
-      const current = state as StreamState | null
-      if (current) {
-        current.final = {
-          id: current.id,
-          session: currentSession?.id || '',
-          role: 'assistant',
-          content: current.display || texts[currentLang()].sendError,
-          sources: [],
-          created_at: new Date().toISOString(),
-        }
-        current.done = true
-        current.buffer = ''
-        finish()
-      } else {
-        setSending(false)
-      }
+        onError: err => { error = err.message },
+      })
+      if (!complete) update({ streaming: false, status: undefined, content: error || texts[currentLang()].streamError })
+    } catch {
+      setPending(old => [...old.filter(m => m.role === 'user'), { id: crypto.randomUUID(), session: currentSession?.id ?? '', role: 'assistant', content: texts[currentLang()].sendError, sources: [], created_at }])
+    } finally {
+      busy.current = false
+      setSending(false)
+      await queryClient.invalidateQueries({ queryKey: ['chat-sessions'] })
     }
-  }, [input, sending, currentSession, serverMessages, ensureSession, queryClient])
+  }, [input, currentSession, ensureSession, queryClient])
 
   const handleNewChat = useCallback(async () => {
-    const state = streamRef.current
-    if (state?.timer !== null && state?.timer !== undefined) {
-      window.clearTimeout(state.timer)
-    }
-    streamRef.current = null
-    setSending(false)
-    await api.chat.createSession(texts[currentLang()].newChat)
-    setLocalMessages([])
-    queryClient.invalidateQueries({ queryKey: ['chat-sessions'] })
-  }, [queryClient])
+    if (busy.current) return
+    const session = await api.chat.createSession(texts[currentLang()].newChat)
+    queryClient.setQueryData<ChatSession[]>(['chat-sessions'], old => [session, ...(old ?? [])])
+    setPending([])
+    select(session.id)
+    await queryClient.invalidateQueries({ queryKey: ['chat-sessions'] })
+  }, [queryClient, select])
 
-  return {
-    input,
-    setInput,
-    sending,
-    messages,
-    isLoading,
-    currentSession,
-    handleSend,
-    handleNewChat,
-  }
+  return { input, setInput, sending, messages, isLoading, currentSession, sessions, selectSession: select, handleSend, handleNewChat }
 }

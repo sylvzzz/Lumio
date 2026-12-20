@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { useT } from '@/hooks/useUser'
+import { useT, useLang } from '@/hooks/useUser'
 
 interface NoteDialogProps {
   note: Note | null
@@ -19,13 +19,16 @@ interface NoteDialogProps {
 
 export function NoteDialog({ note, open, onClose }: NoteDialogProps) {
   const t = useT()
+  const lang = useLang()
   const [content, setContent] = useState('')
+  const [pinned, setPinned] = useState(false)
   const [saving, setSaving] = useState(false)
   const queryClient = useQueryClient()
 
   useEffect(() => {
     if (note) setContent(note.content)
     else setContent('')
+    setPinned(note?.is_pinned ?? false)
   }, [note])
 
   const isNew = !note
@@ -35,9 +38,9 @@ export function NoteDialog({ note, open, onClose }: NoteDialogProps) {
     setSaving(true)
     try {
       if (isNew) {
-        await api.notes.create({ content })
+        await api.notes.create({ content, is_pinned: pinned })
       } else {
-        await api.notes.update(note.id, { content })
+        await api.notes.update(note.id, { content, is_pinned: pinned })
       }
       queryClient.invalidateQueries({ queryKey: ['notes'] })
       toast.success(t.notifyNoteSaved.replace('{title}', () => titleOf(content)))
@@ -81,6 +84,7 @@ export function NoteDialog({ note, open, onClose }: NoteDialogProps) {
           autoFocus
         />
 
+        <label className="flex items-center gap-2 text-xs mt-3"><input type="checkbox" className="accent-accent size-4" checked={pinned} onChange={e => setPinned(e.target.checked)} />{lang === 'pt' ? 'Fixar nota' : 'Pin note'}</label>
         <div className="flex items-center justify-between mt-4">
           {!isNew && (
             <button

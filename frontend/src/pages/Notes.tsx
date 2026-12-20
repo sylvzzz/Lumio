@@ -1,6 +1,7 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { StickyNote, Plus } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { StickyNote, Plus, Pin } from 'lucide-react'
 import { useNotes } from '@/hooks/use-notes'
 import { NoteDialog } from '@/components/NoteDialog'
 import type { Note } from '@/lib/api'
@@ -15,6 +16,12 @@ export function Notes() {
   const [selectedNote, setSelectedNote] = useState<Note | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const target = params.get('entity')
+  useEffect(() => {
+    const note = notes?.find(n => n.id === target)
+    if (note) { setSelectedNote(note); setCreating(false); setDialogOpen(true) }
+  }, [target, notes])
 
   const openNote = useCallback((note: Note) => {
     setSelectedNote(note)
@@ -32,7 +39,8 @@ export function Notes() {
     setDialogOpen(false)
     setSelectedNote(null)
     setCreating(false)
-  }, [])
+    if (target) setParams({}, { replace: true })
+  }, [target, setParams])
 
   return (
     <div className="max-w-4xl mx-auto animate-fade-in">
@@ -94,7 +102,7 @@ export function Notes() {
           }}
         >
           <AnimatePresence mode="popLayout">
-            {notes?.map((note) => {
+            {[...(notes ?? [])].sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned)).map((note) => {
               const [title, ...rest] = note.content.split('\n')
               const preview = rest.join(' ').slice(0, 100) || '...'
               return (
@@ -111,7 +119,7 @@ export function Notes() {
                   whileTap={shouldReduceMotion ? {} : { scale: 0.98 }}
                   onClick={() => openNote(note)}
                 >
-                  <p className="text-[13px] font-medium text-foreground">{title}</p>
+                  <p className="text-[13px] font-medium text-foreground flex items-center gap-2">{note.is_pinned && <Pin className="size-3.5 text-accent shrink-0" />}{title}</p>
                   {preview !== '...' && (
                     <p className="text-[12px] text-muted-foreground mt-1 line-clamp-2">{preview}</p>
                   )}

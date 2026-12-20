@@ -17,3 +17,5 @@ psycopg[binary]>=3.2
 fire>=0.7.0
 argon2-cffi>=23.1.0
 zxcvbn>=4.5.0
+
+cryptography>=42

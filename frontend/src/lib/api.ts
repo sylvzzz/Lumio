@@ -1,3 +1,5 @@
+import { parsePlan, type Draft } from '@/lib/assistant'
+
 const API_BASE = '/api'
 // Without a session we go back to '/': AuthGate shows the login screen (password or Google).
 const LOGIN_URL = '/'
@@ -35,7 +37,10 @@ async function mutate<T>(url: string, method: string, body?: unknown): Promise<T
     headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
   })
-  if (!res.ok) throw new Error(`API error: ${res.status}`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `API error: ${res.status}`)
+  }
   if (res.status === 204) return undefined as T
   return res.json()
 }
@@ -72,6 +77,9 @@ export interface Task {
   id: string
   title: string
   done: boolean
+  priority: 'low' | 'normal' | 'high'
+  due_date: string | null
+  completed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -125,6 +133,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   sources: unknown[]
+  structured?: unknown
   created_at: string
 }
 
@@ -136,6 +145,7 @@ export interface SourceFile {
 export interface ChatStreamHandlers {
   onSources?: (files: SourceFile[]) => void
   onDelta?: (text: string) => void
+  onStatus?: (text: string) => void
   onDone?: (response: { user: ChatMessage; ai_response: ChatMessage }) => void
   onError?: (error: Error) => void
 }
@@ -179,6 +189,35 @@ export class PasswordError extends Error {
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
+async function readSSE(res: Response, onEvent: (event: string, data: any) => void) {
+  if (!res.ok || !res.body) throw new Error(`API error: ${res.status}`)
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  const dispatch = (raw: string) => {
+    let event = 'message'
+    const dataLines: string[] = []
+    for (const line of raw.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim()
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+    }
+    if (dataLines.length) onEvent(event, JSON.parse(dataLines.join('\n')))
+  }
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary >= 0) {
+        dispatch(buffer.slice(0, boundary))
+        buffer = buffer.slice(boundary + 2)
+        boundary = buffer.indexOf('\n\n')
+      }
+    }
+  } finally { reader.releaseLock() }
+}
 
 export const api = {
   auth: {
@@ -262,18 +301,20 @@ export const api = {
   notes: {
     list: () => fetchJSON<Note[]>('/notes/'),
     get: (id: string) => fetchJSON<Note>(`/notes/${id}/`),
-    create: (data: { content: string }) => mutate<Note>('/notes/', 'POST', data),
-    update: (id: string, data: { content: string }) => mutate<Note>(`/notes/${id}/`, 'PATCH', data),
+    create: (data: { content: string; is_pinned?: boolean }) => mutate<Note>('/notes/', 'POST', data),
+    update: (id: string, data: { content?: string; is_pinned?: boolean }) => mutate<Note>(`/notes/${id}/`, 'PATCH', data),
     delete: (id: string) => mutate<void>(`/notes/${id}/`, 'DELETE'),
   },
   calendar: {
     list: () => fetchJSON<CalendarEvent[]>('/calendar-events/'),
     create: (data: CalendarEventInput) => mutate<CalendarEvent>('/calendar-events/', 'POST', data),
+    update: (id: string, data: CalendarEventInput) => mutate<CalendarEvent>(`/calendar-events/${id}/`, 'PATCH', data),
+    delete: (id: string) => mutate<void>(`/calendar-events/${id}/`, 'DELETE'),
   },
   tasks: {
     list: () => fetchJSON<Task[]>('/tasks/'),
     create: (data: { title: string }) => mutate<Task>('/tasks/', 'POST', data),
-    update: (id: string, data: { title?: string; done?: boolean }) => mutate<Task>(`/tasks/${id}/`, 'PATCH', data),
+    update: (id: string, data: Partial<Pick<Task, 'title' | 'done' | 'priority' | 'due_date'>>) => mutate<Task>(`/tasks/${id}/`, 'PATCH', data),
     delete: (id: string) => mutate<void>(`/tasks/${id}/`, 'DELETE'),
   },
   documents: {
@@ -303,6 +344,23 @@ export const api = {
         xhr.send(form)
       }),
   },
+  agent: {
+    plan: async (id: string) => parsePlan(await fetchJSON<unknown>(`/agent/plans/${id}/`)),
+    propose: async (chat_id: string, request_id: string, action: Draft) => parsePlan(await mutate<unknown>('/agent/proposals/', 'POST', { chat_id, request_id, action, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })),
+    revise: async (id: string, revision: number, actions: Draft[]) => parsePlan(await mutate<unknown>(`/agent/plans/${id}/`, 'PATCH', { revision, actions, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })),
+    decide: async (id: string, revision: number, decision: 'confirm' | 'cancel', approved: string[], onStatus?: (text: string) => void) => {
+      const response = await apiFetch(`/agent/plans/${id}/decision/stream/`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ revision, decision, approved }) })
+      let result: ReturnType<typeof parsePlan> | undefined
+      await readSSE(response, (event, data) => {
+        if (event === 'status' && typeof data.text === 'string') onStatus?.(data.text)
+        else if (event === 'done') result = parsePlan(data)
+        else if (event === 'error') throw new Error(data.message ?? 'operation_failed')
+      })
+      if (!result) throw new Error('operation_failed')
+      return result
+    },
+    undo: async (id: string, action_id: string, request_id: string) => parsePlan(await mutate<unknown>(`/agent/plans/${id}/undo/`, 'POST', { action_id, request_id })),
+  },
   chat: {
     sessions: () => fetchJSON<ChatSession[]>('/chat-sessions/'),
     createSession: (title?: string) => mutate<ChatSession>('/chat-sessions/', 'POST', { title: title ?? '' }),
@@ -320,37 +378,13 @@ export const api = {
       })
       if (!res.ok || !res.body) throw new Error(`API error: ${res.status}`)
 
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      const dispatch = (raw: string) => {
-        let event = 'message'
-        const dataLines: string[] = []
-        for (const line of raw.split('\n')) {
-          if (line.startsWith('event:')) event = line.slice(6).trim()
-          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
-        }
-        if (dataLines.length === 0) return
-        const data = JSON.parse(dataLines.join('\n'))
+      await readSSE(res, (event, data) => {
         if (event === 'sources') handlers.onSources?.(data.files ?? [])
+        else if (event === 'status') handlers.onStatus?.(data.text ?? '')
         else if (event === 'delta') handlers.onDelta?.(data.text ?? '')
         else if (event === 'done') handlers.onDone?.(data)
         else if (event === 'error') handlers.onError?.(new Error(data.message ?? 'Stream failed'))
-      }
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let boundary = buffer.indexOf('\n\n')
-        while (boundary >= 0) {
-          const raw = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + 2)
-          if (raw.trim()) dispatch(raw)
-          boundary = buffer.indexOf('\n\n')
-        }
-      }
+      })
     },
   },
 }

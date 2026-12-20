@@ -1,12 +1,16 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
-import { CheckSquare, Plus, Trash2, CheckCircle2 } from 'lucide-react'
+import { CheckSquare, Plus, Trash2, CheckCircle2, Pencil } from 'lucide-react'
 import { useTasks } from '@/hooks/use-tasks'
 import { api, type Task } from '@/lib/api'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { useT, useLang } from '@/hooks/useUser'
+import { useSearchParams } from 'react-router-dom'
+import { FieldEditor } from '@/components/assistant/EntityFields'
+import { editableFields, type Fields } from '@/lib/assistant'
+import { Button } from '@/components/ui/button'
 import { tasksRemainingLabel, tasksCompletedLabel } from '@/i18n'
 
 type Filter = 'all' | 'active' | 'done'
@@ -20,6 +24,26 @@ export function Tasks() {
   const [filter, setFilter] = useState<Filter>('all')
   const [input, setInput] = useState('')
   const [adding, setAdding] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const target = params.get('entity')
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draft, setDraft] = useState<Fields>({})
+  const [saving, setSaving] = useState(false)
+  const openTask = (task: Task) => { setEditing(task.id); setDraft(editableFields('task', task)) }
+  useEffect(() => {
+    const task = tasks?.find(t => t.id === target)
+    if (task) { setFilter('all'); openTask(task); setParams({}, { replace: true }) }
+  }, [target, tasks, setParams])
+  async function saveTask() {
+    if (!editing || !draft.title?.trim() || saving) return
+    setSaving(true)
+    try {
+      await api.tasks.update(editing, { title: draft.title, priority: draft.priority, due_date: draft.due_date, done: draft.done })
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      setEditing(null)
+    } catch { toast.error(t.actionFailed, { description: t.tryAgain }) }
+    finally { setSaving(false) }
+  }
 
   const filters = [
     { key: 'all' as Filter, label: t.filterAll },
@@ -206,6 +230,10 @@ export function Tasks() {
                       }}
                       exit={shouldReduceMotion ? {} : { opacity: 0, scale: 0.97, transition: { duration: 0.15 } }}
                     >
+                      {editing === task.id ? <div className="w-full space-y-3 rounded-xl border border-border/50 p-3">
+                        <FieldEditor kind="task" value={draft} onChange={setDraft} />
+                        <div className="flex gap-2 justify-end"><Button variant="ghost" onClick={() => setEditing(null)} disabled={saving}>{t.cancel}</Button><Button className="bg-accent text-accent-foreground" disabled={saving || !draft.title?.trim()} onClick={saveTask}>{t.save}</Button></div>
+                      </div> : <>
                       <motion.button
                         onClick={() => toggleTask(task)}
                         className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer text-left"
@@ -243,7 +271,7 @@ export function Tasks() {
                             </AnimatePresence>
                           </motion.div>
                         </div>
-                        <motion.span
+                        <div className="min-w-0 flex-1 text-left"><motion.span
                           className={cn(
                             'text-[13px] truncate',
                             task.done ? 'text-muted-foreground' : 'text-foreground font-medium',
@@ -253,7 +281,9 @@ export function Tasks() {
                         >
                           {task.title}
                         </motion.span>
+                        {(task.priority !== 'normal' || task.due_date) && <p className="text-[11px] text-muted-foreground truncate">{task.priority === 'high' ? (lang === 'pt' ? 'Prioridade alta' : 'High priority') : task.priority === 'low' ? (lang === 'pt' ? 'Prioridade baixa' : 'Low priority') : ''}{task.due_date && ` · ${task.due_date}`}</p>}</div>
                       </motion.button>
+                      <Button variant="ghost" size="icon" aria-label={lang === 'pt' ? 'Editar tarefa' : 'Edit task'} onClick={() => openTask(task)}><Pencil className="size-3.5 text-muted-foreground" /></Button>
                       <motion.button
                         onClick={() => deleteTask(task)}
                         aria-label={t.deleteTask}
@@ -262,6 +292,7 @@ export function Tasks() {
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </motion.button>
+                      </>}
                     </motion.div>
                   ))}
                 </AnimatePresence>

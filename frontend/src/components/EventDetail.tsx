@@ -1,4 +1,4 @@
-import { Calendar, Clock } from 'lucide-react'
+import { Calendar, Clock, Pencil } from 'lucide-react'
 import type { CalendarEvent } from '@/lib/api'
 import {
   Dialog,
@@ -13,11 +13,13 @@ interface EventDetailProps {
   event: CalendarEvent | null
   open: boolean
   onClose: () => void
+  onEdit?: () => void
 }
 
-export function EventDetail({ event, open, onClose }: EventDetailProps) {
+export function EventDetail({ event, open, onClose, onEdit }: EventDetailProps) {
   const t = useT()
-  const locale = localeOf(useLang())
+  const lang = useLang()
+  const locale = localeOf(lang)
 
   const long: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }
   const formatAllDayRange = (ev: CalendarEvent) => {
@@ -65,6 +67,7 @@ export function EventDetail({ event, open, onClose }: EventDetailProps) {
             </div>
           )}
         </div>
+        {onEdit && event && <button className="flex items-center justify-center gap-2 text-sm bg-accent text-accent-foreground rounded-xl min-h-10 mt-4" onClick={onEdit}><Pencil className="size-4" />{lang === 'pt' ? 'Editar evento' : 'Edit event'}</button>}
       </DialogContent>
     </Dialog>
   )

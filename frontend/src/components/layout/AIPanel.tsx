@@ -3,7 +3,8 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Bot, Send, Plus, X } from 'lucide-react'
 import { useChatComposer } from '@/hooks/use-chat-composer'
 import { useAIPanelStore } from '@/store/ai-panel'
-import { Markdown } from '@/components/Markdown'
+import { GenerativeMessage } from '@/components/assistant/GenerativeMessage'
+import { ChatSessions } from '@/components/assistant/ChatSessions'
 import { SourceRows } from '@/components/SourceRows'
 import { sourceFiles } from '@/lib/sources'
 import { TypingDots } from '@/components/TypingDots'
@@ -15,7 +16,7 @@ export function AIPanel() {
   const width = useAIPanelStore((s) => s.width)
   const setWidth = useAIPanelStore((s) => s.setWidth)
   const closePanel = useAIPanelStore((s) => s.closePanel)
-  const { input, setInput, sending, messages, isLoading, currentSession, handleSend, handleNewChat } = useChatComposer()
+  const { input, setInput, sending, messages, isLoading, currentSession, handleSend, handleNewChat, sessions, selectSession } = useChatComposer()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoScrollRef = useRef(true)
@@ -87,6 +88,7 @@ export function AIPanel() {
         <div className="flex items-center gap-1.5">
           <motion.button
             onClick={handleNewChat}
+            disabled={sending}
             className="h-11 w-11 lg:h-6 lg:w-6 rounded-lg bg-secondary flex items-center justify-center hover:bg-secondary/80 transition-colors shrink-0"
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.97 }}
@@ -108,6 +110,7 @@ export function AIPanel() {
         </div>
       </motion.div>
 
+      <div className="px-4 pt-2"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} disabled={sending} /></div>
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 lg:px-5 lg:py-5 space-y-4">
         {!currentSession && !isLoading && messages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-center px-4">
@@ -133,7 +136,7 @@ export function AIPanel() {
               className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[85%] rounded-2xl px-4 py-3 text-[13px] leading-relaxed ${
+                className={`min-w-0 ${msg.structured ? 'w-full' : 'max-w-[85%]'} rounded-2xl px-4 py-3 text-[13px] leading-relaxed ${
                   msg.role === 'user'
                     ? 'bg-secondary text-foreground rounded-br-md'
                     : 'bg-card border border-border/50 text-foreground rounded-bl-md shadow-sm'
@@ -142,11 +145,7 @@ export function AIPanel() {
                 {msg.role === 'assistant' && files.length > 0 && (
                   <SourceRows files={files} animate={!!msg.streaming} />
                 )}
-                {msg.role === 'assistant' && msg.streaming && !msg.content ? (
-                  <TypingDots reduceMotion={!!shouldReduceMotion} />
-                ) : (
-                  <Markdown streaming={!!msg.streaming}>{msg.content}</Markdown>
-                )}
+                <GenerativeMessage message={msg} onSend={handleSend} reduceMotion={!!shouldReduceMotion} />
               </div>
             </motion.div>
             )

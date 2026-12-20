@@ -1,0 +1,30 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { parseBlocks, parsePlan } from '../src/lib/assistant.ts'
+
+const id = '11111111-1111-4111-8111-111111111111'
+const base = { type: 'task_card', title: '', text: '', refs: [{ kind: 'task', id }], items: [], columns: [], rows: [] }
+
+test('legacy text messages and future/invalid components have safe fallbacks', () => {
+  assert.deepEqual(parseBlocks(undefined), [])
+  assert.deepEqual(parseBlocks(null), [])
+  assert.deepEqual(parseBlocks({ version: 2, components: [base] }), [null])
+  assert.deepEqual(parseBlocks({ version: 1, components: [{ type: 'html', html: '<script>bad()</script>' }, base] }), [null, base])
+  assert.deepEqual(parseBlocks({ version: 1, components: [{ ...base, refs: [{ kind: 'task', id: 'invalid' }] }] }), [null])
+})
+
+test('chart schemas require valid finite backend metrics', () => {
+  const chart = { ...base, type: 'bar_chart', refs: [] }
+  assert.deepEqual(parseBlocks({ version: 1, components: [chart] }), [null])
+  const metrics = { completed: 2, pending: 1, completed_in_period: 1, unknown_completion_date: 0, start: '2026-12-19T00:00:00Z', end: '2026-12-20T00:00:00Z', daily: [{ label: '2026-12-19', value: 1 }] }
+  assert.deepEqual(parseBlocks({ version: 1, components: [{ ...chart, metrics }] }), [{ ...chart, metrics }])
+  assert.deepEqual(parseBlocks({ version: 1, components: [{ ...chart, metrics: { ...metrics, completed: -1 } }] }), [null])
+})
+
+test('approval schema rejects invalid action or revision', () => {
+  const action = { id, kind: 'task', operation: 'create', entity_id: null, before: null, after: { title: 'Preview', done: false, priority: 'normal', due_date: null }, depends_on: [], conflicts: [], planned_conflicts: [] }
+  const plan = { id, chat_id: id, revision: 1, status: 'pending', expires_at: '2026-12-20T18:00:00Z', actions: [action], results: [] }
+  assert.deepEqual(parsePlan(plan), plan)
+  assert.throws(() => parsePlan({ ...plan, actions: [{ ...action, after: { ...action.after, priority: 'other' } }] }))
+  assert.throws(() => parsePlan({ ...plan, revision: '1' }))
+})

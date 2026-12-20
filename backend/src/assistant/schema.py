@@ -1,0 +1,187 @@
+"""Versioned contracts for the provider, approval API and chat renderer."""
+from datetime import date as Date, datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Kind = Literal['note', 'task', 'event']
+Text = Annotated[str, Field(max_length=20000)]
+Title = Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class Contract(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=False)
+
+
+class NoteFields(Contract):
+    content: str | None = None
+    is_pinned: bool | None = None
+
+
+class NoteInputFields(NoteFields):
+    content: Text | None = None
+    title: Title | None = None
+
+
+class TaskFields(Contract):
+    title: Title | None = None
+    done: bool | None = None
+    priority: Literal['low', 'normal', 'high'] | None = None
+    due_date: Date | None = None
+
+
+class EventFields(Contract):
+    title: Title | None = None
+    description: Text | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    all_day: bool | None = None
+    color: Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')] | None = None
+
+
+FIELD_MODELS = {'note': NoteFields, 'task': TaskFields, 'event': EventFields}
+DEFAULT_FIELDS = {
+    'note': {'content': '', 'is_pinned': False},
+    'task': {'title': '', 'done': False, 'priority': 'normal', 'due_date': None},
+    'event': {'title': '', 'description': '', 'all_day': False, 'color': '#0071e3'},
+}
+
+
+class ActionInput(Contract):
+    kind: Kind
+    operation: Literal['create', 'update', 'append', 'delete']
+    entity_id: UUID | None = None
+    fields: dict = Field(default_factory=dict)
+    depends_on: list[Annotated[int, Field(ge=0, le=9)]] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode='after')
+    def validate_action(self):
+        if (self.operation == 'create') != (self.entity_id is None):
+            raise ValueError('Existing entities require an ID; creations do not accept one')
+        if self.operation == 'delete' and self.fields:
+            raise ValueError('Deletion does not accept fields')
+        if self.operation == 'append' and (self.kind != 'note' or set(self.fields) != {'content'}):
+            raise ValueError('Append requires note content')
+        model = (NoteInputFields if self.kind == 'note' else FIELD_MODELS[self.kind]).model_validate(self.fields)
+        self.fields = model.model_dump(mode='json', exclude_unset=True)
+        if any(value is None and key != 'due_date' for key, value in self.fields.items()):
+            raise ValueError('Null is only supported for due_date')
+        return self
+
+
+class ReadInput(Contract):
+    kind: Kind
+    query: Annotated[str, Field(max_length=500)] = ''
+    ids: list[UUID] = Field(default_factory=list, max_length=50)
+    start: datetime | None = None
+    end: datetime | None = None
+    done: bool | None = None
+    limit: int = Field(default=30, ge=1, le=50)
+    offset: int = Field(default=0, ge=0, le=10000)
+
+
+class HistoryInput(Contract):
+    offset: int = Field(default=0, ge=0, le=10000)
+    limit: int = Field(default=15, ge=1, le=25)
+
+
+class Period(Contract):
+    start: datetime
+    end: datetime
+
+
+class Ref(Contract):
+    kind: Kind
+    id: UUID
+
+
+class VisualRequest(Contract):
+    type: Literal['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form']
+    title: Annotated[str, Field(max_length=200)] = ''
+    text: Annotated[str, Field(max_length=4000)] = ''
+    refs: list[Ref] = Field(default_factory=list, max_length=50)
+    date: Date | None = None
+    items: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=30)
+    columns: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=8)
+    rows: list[list[str]] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode='after')
+    def validate_rows(self):
+        if any(len(row) != len(self.columns) or any(len(cell) > 500 for cell in row) for row in self.rows):
+            raise ValueError('Invalid table dimensions')
+        return self
+
+
+class AgentReply(Contract):
+    text: Annotated[str, Field(max_length=20000)] = ''
+    actions: list[ActionInput] = Field(default_factory=list, max_length=10)
+    components: list[VisualRequest] = Field(default_factory=list, max_length=12)
+    source_ids: list[int] = Field(default_factory=list, max_length=10)
+
+    @field_validator('components', mode='before')
+    @classmethod
+    def validate_components(cls, value):
+        if not isinstance(value, list):
+            return value
+        validated = []
+        for component in value[:12]:
+            try:
+                validated.append(VisualRequest.model_validate(component))
+            except ValueError:
+                validated.append(VisualRequest(type='text', text='Componente indisponível / Component unavailable.'))
+        return validated
+
+
+class DataPoint(Contract):
+    label: str
+    value: int = Field(ge=0)
+
+
+class Metrics(Contract):
+    completed: int = Field(ge=0)
+    pending: int = Field(ge=0)
+    completed_in_period: int = Field(ge=0)
+    unknown_completion_date: int = Field(ge=0)
+    start: datetime
+    end: datetime
+    daily: list[DataPoint] = Field(max_length=366)
+
+
+class Component(VisualRequest):
+    """Frontend payload. Numeric workspace metrics originate only in tools."""
+    metrics: Metrics | None = None
+
+
+class PlanComponent(Contract):
+    type: Literal['confirmation', 'action_result']
+    plan_id: UUID
+
+
+class StructuredMessage(Contract):
+    version: Literal[1] = 1
+    components: list[Component | PlanComponent] = Field(default_factory=list, max_length=13)
+
+
+class Decision(Contract):
+    revision: int = Field(ge=1)
+    decision: Literal['confirm', 'cancel']
+    approved: list[UUID] = Field(default_factory=list, max_length=10)
+
+
+class Revision(Contract):
+    timezone: str | None = None
+    revision: int = Field(ge=1)
+    actions: list[ActionInput] = Field(min_length=1, max_length=10)
+
+
+class Proposal(Contract):
+    timezone: str | None = None
+    request_id: UUID
+    chat_id: UUID
+    action: ActionInput
+
+
+class UndoInput(Contract):
+    request_id: UUID
+    action_id: UUID

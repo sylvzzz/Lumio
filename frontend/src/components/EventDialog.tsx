@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Save } from 'lucide-react'
 import { toast } from 'sonner'
-import { api } from '@/lib/api'
+import { api, type CalendarEvent } from '@/lib/api'
 import {
   Dialog,
   DialogContent,
@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
-import { useT } from '@/hooks/useUser'
+import { useT, useLang } from '@/hooks/useUser'
 
 const EVENT_COLORS = [
   '#0071e3', '#ff3b30', '#ff9f0a', '#ffcc00',
@@ -21,6 +21,7 @@ interface EventDialogProps {
   open: boolean
   onClose: () => void
   initialDate?: Date | null
+  event?: CalendarEvent | null
 }
 
 function pad(n: number) {
@@ -31,8 +32,9 @@ function toDateInput(d: Date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-export function EventDialog({ open, onClose, initialDate }: EventDialogProps) {
+export function EventDialog({ open, onClose, initialDate, event }: EventDialogProps) {
   const t = useT()
+  const lang = useLang()
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [allDay, setAllDay] = useState(false)
@@ -46,18 +48,19 @@ export function EventDialog({ open, onClose, initialDate }: EventDialogProps) {
 
   useEffect(() => {
     if (open) {
-      const base = initialDate ?? new Date()
-      const date = toDateInput(base)
-      setTitle('')
-      setDescription('')
-      setAllDay(false)
-      setColor(EVENT_COLORS[0])
-      setStartDate(date)
-      setStartTime('09:00')
-      setEndDate(date)
-      setEndTime('10:00')
+      const start = event ? new Date(event.start_time) : initialDate ?? new Date()
+      const end = event ? new Date(event.end_time) : start
+      const time = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
+      setTitle(event?.title ?? '')
+      setDescription(event?.description ?? '')
+      setAllDay(event?.all_day ?? false)
+      setColor(event?.color ?? EVENT_COLORS[0])
+      setStartDate(toDateInput(start))
+      setStartTime(event ? time(start) : '09:00')
+      setEndDate(toDateInput(end))
+      setEndTime(event ? time(end) : '10:00')
     }
-  }, [open, initialDate])
+  }, [open, initialDate, event])
 
   const startTimestamp = new Date(`${startDate}T${startTime}:00`).getTime()
   const endTimestamp = allDay
@@ -69,7 +72,7 @@ export function EventDialog({ open, onClose, initialDate }: EventDialogProps) {
     if (!valid) return
     setSaving(true)
     try {
-      await api.calendar.create({
+      const payload = {
         title: title.trim(),
         description: description.trim(),
         start_time: new Date(`${startDate}T${allDay ? '00:00:00' : `${startTime}:00`}`).toISOString(),
@@ -77,9 +80,11 @@ export function EventDialog({ open, onClose, initialDate }: EventDialogProps) {
         all_day: allDay,
         color,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      })
+      }
+      if (event) await api.calendar.update(event.id, payload)
+      else await api.calendar.create(payload)
       queryClient.invalidateQueries({ queryKey: ['calendar-events'] })
-      toast.success(t.notifyCalendarAdded.replace('{title}', () => title.trim()))
+      toast.success(event ? (lang === 'pt' ? 'Evento atualizado' : 'Event updated') : t.notifyCalendarAdded.replace('{title}', () => title.trim()))
       onClose()
     } catch (e) {
       console.error(e)
@@ -92,7 +97,7 @@ export function EventDialog({ open, onClose, initialDate }: EventDialogProps) {
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-md rounded-2xl p-4 sm:p-6 gap-0">
         <DialogHeader className="p-0 mb-5">
-          <DialogTitle className="text-[15px] font-semibold text-left">{t.newEvent}</DialogTitle>
+          <DialogTitle className="text-[15px] font-semibold text-left">{event ? (lang === 'pt' ? 'Editar evento' : 'Edit event') : t.newEvent}</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4">

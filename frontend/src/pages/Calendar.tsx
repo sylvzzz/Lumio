@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { startOfDay, addDays, dateKey, isSameDay, monthGrid } from '@/lib/calendar'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { useCalendarEvents } from '@/hooks/use-calendar'
@@ -8,26 +10,6 @@ import { cn } from '@/lib/utils'
 import type { CalendarEvent } from '@/lib/api'
 import { useT, useLang } from '@/hooks/useUser'
 import { localeOf, weekdayShorts, type TextKey } from '@/i18n'
-
-function startOfDay(d: Date) {
-  const copy = new Date(d)
-  copy.setHours(0, 0, 0, 0)
-  return copy
-}
-
-function addDays(d: Date, n: number) {
-  const copy = new Date(d)
-  copy.setDate(copy.getDate() + n)
-  return copy
-}
-
-function dateKey(d: Date) {
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
-}
-
-function isSameDay(a: Date, b: Date) {
-  return dateKey(a) === dateKey(b)
-}
 
 interface CalTexts {
   formatTime: (iso: string) => string
@@ -70,7 +52,19 @@ export function Calendar() {
   const cal = makeTexts(locale, t)
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
+  const [params, setParams] = useSearchParams()
+  const target = params.get('entity')
+  useEffect(() => {
+    const event = events?.find(e => e.id === target)
+    if (event) {
+      setSelectedEvent(event)
+      setDetailOpen(true)
+      const date = new Date(event.start_time)
+      setViewDate(new Date(date.getFullYear(), date.getMonth(), 1))
+    }
+  }, [target, events])
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null)
   const [dialogDate, setDialogDate] = useState<Date | null>(null)
   const [viewDate, setViewDate] = useState(() => {
     const now = new Date()
@@ -81,11 +75,7 @@ export function Calendar() {
   const today = startOfDay(new Date())
   const monthKey = `${viewDate.getFullYear()}-${viewDate.getMonth()}`
 
-  const grid = useMemo(() => {
-    const first = new Date(viewDate.getFullYear(), viewDate.getMonth(), 1)
-    const start = addDays(first, -first.getDay())
-    return Array.from({ length: 42 }, (_, i) => addDays(start, i))
-  }, [viewDate])
+  const grid = useMemo(() => monthGrid(viewDate), [viewDate])
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>()
@@ -139,6 +129,7 @@ export function Calendar() {
   }
 
   const openCreateDialog = (date: Date | null) => {
+    setEditingEvent(null)
     setDialogDate(date)
     setDialogOpen(true)
   }
@@ -371,18 +362,22 @@ export function Calendar() {
       <EventDialog
         open={dialogOpen}
         initialDate={dialogDate}
+        event={editingEvent}
         onClose={() => {
           setDialogOpen(false)
           setDialogDate(null)
+          setEditingEvent(null)
         }}
       />
 
       <EventDetail
         event={selectedEvent}
         open={detailOpen}
+        onEdit={() => { setEditingEvent(selectedEvent); setDetailOpen(false); setDialogOpen(true); if (target) setParams({}, { replace: true }) }}
         onClose={() => {
           setDetailOpen(false)
           setSelectedEvent(null)
+          if (target) setParams({}, { replace: true })
         }}
       />
     </div>

@@ -6,7 +6,7 @@ isolated to the user that owns the ``DB`` instance. ``DB()`` without a
 user id can only be used for ``login()`` (security-definer function).
 """
 import os
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -42,7 +42,7 @@ def _ser(row: dict | None) -> dict | None:
     if row is None:
         return None
     return {
-        k: str(v) if isinstance(v, UUID) else v.isoformat() if isinstance(v, datetime) else v
+        k: str(v) if isinstance(v, UUID) else v.isoformat() if isinstance(v, (date, datetime)) else v
         for k, v in row.items()
     }
 
@@ -56,10 +56,10 @@ class DB:
 
     _USER_COLS = "id, email, google_id, name, gender, age, language, created_at"
     _NOTE_COLS = "id, content, is_pinned, created_at, updated_at"
-    _TASK_COLS = "id, title, done, created_at, updated_at"
-    _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color"
+    _TASK_COLS = "id, title, done, priority, due_date, completed_at, created_at, updated_at"
+    _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color, created_at, updated_at"
     _CHAT_COLS = "id, title, created_at, updated_at"
-    _MSG_COLS = "id, role, content, sources, sent_at AS created_at"
+    _MSG_COLS = "id, role, content, sources, structured, sent_at AS created_at"
     _DOC_COLS = (
         "id, folder, filename, file_type, file_size, storage_path,"
         " extracted_text, created_at, updated_at"
@@ -102,6 +102,9 @@ class DB:
         sets = ", ".join(f"{k} = %s" for k in keys)
         params = [fields[k] for k in keys] + [row_id]
         return self.fetch_one(f"UPDATE {table} SET {sets} WHERE id = %s RETURNING {cols}", params)
+
+    def lock_workspace(self) -> None:
+        self.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [self.user_id])
 
     # -- users ---------------------------------------------------------------
 
@@ -171,17 +174,15 @@ class DB:
     def list_notes(self) -> list[dict]:
         return self.fetch_all(f"SELECT {self._NOTE_COLS} FROM notes ORDER BY created_at")
 
-    def create_note(self, content: str) -> dict:
+    def create_note(self, content: str, is_pinned: bool = False) -> dict:
         return self.fetch_one(
-            f"INSERT INTO notes (user_id, content) VALUES (%s, %s) RETURNING {self._NOTE_COLS}",
-            [self.user_id, content],
+            f"INSERT INTO notes (user_id, content, is_pinned) VALUES (%s, %s, %s) RETURNING {self._NOTE_COLS}",
+            [self.user_id, content, is_pinned],
         )
 
-    def update_note(self, note_id: str, content: str) -> dict | None:
-        return self.fetch_one(
-            f"UPDATE notes SET content = %s WHERE id = %s RETURNING {self._NOTE_COLS}",
-            [content, note_id],
-        )
+    def update_note(self, note_id: str, content: str | None = None, is_pinned: bool | None = None) -> dict | None:
+        fields = {k: v for k, v in {"content": content, "is_pinned": is_pinned}.items() if v is not None}
+        return self._update("notes", note_id, fields, {"content", "is_pinned"}, self._NOTE_COLS)
 
     def delete_note(self, note_id: str) -> None:
         self.execute("DELETE FROM notes WHERE id = %s", [note_id])
@@ -191,14 +192,14 @@ class DB:
     def list_tasks(self) -> list[dict]:
         return self.fetch_all(f"SELECT {self._TASK_COLS} FROM tasks ORDER BY created_at")
 
-    def create_task(self, title: str) -> dict:
+    def create_task(self, title: str, priority: str = "normal", due_date: str | None = None, done: bool = False) -> dict:
         return self.fetch_one(
-            f"INSERT INTO tasks (user_id, title) VALUES (%s, %s) RETURNING {self._TASK_COLS}",
-            [self.user_id, title],
+            f"INSERT INTO tasks (user_id, title, priority, due_date, done) VALUES (%s, %s, %s, %s, %s) RETURNING {self._TASK_COLS}",
+            [self.user_id, title, priority, due_date, done],
         )
 
     def update_task(self, task_id: str, fields: dict) -> dict | None:
-        return self._update("tasks", task_id, fields, {"title", "done"}, self._TASK_COLS)
+        return self._update("tasks", task_id, fields, {"title", "done", "priority", "due_date"}, self._TASK_COLS)
 
     def delete_task(self, task_id: str) -> None:
         self.execute("DELETE FROM tasks WHERE id = %s", [task_id])
@@ -209,6 +210,7 @@ class DB:
         return self.fetch_all(f"SELECT {self._EVENT_COLS} FROM calendar_events ORDER BY start_time")
 
     def create_event(self, ev: dict) -> dict:
+        self.lock_workspace()
         return self.fetch_one(
             "INSERT INTO calendar_events"
             " (user_id, title, description, start_time, end_time, all_day, color)"
@@ -218,11 +220,13 @@ class DB:
         )
 
     def update_event(self, event_id: str, fields: dict) -> dict | None:
+        self.lock_workspace()
         return self._update("calendar_events", event_id, fields,
                             {"title", "description", "start_time", "end_time", "all_day", "color"},
                             self._EVENT_COLS)
 
     def delete_event(self, event_id: str) -> None:
+        self.lock_workspace()
         self.execute("DELETE FROM calendar_events WHERE id = %s", [event_id])
 
     # -- chats --------------------------------------------------------------------------
@@ -253,7 +257,7 @@ class DB:
         return self._chat_with_messages(chat)
 
     def append_exchange(self, chat_id: str, prompt: str, answer: str,
-                        sources: list | None = None) -> str:
+                        sources: list | None = None, structured: dict | None = None) -> tuple[dict, dict]:
         row = self.fetch_one("SELECT id FROM chats WHERE id = %s", [chat_id])
         if row is None:
             chat_id = self.fetch_one(
@@ -263,13 +267,21 @@ class DB:
         else:
             self.execute("UPDATE chats SET updated_at = NOW() WHERE id = %s", [chat_id])
         # Both messages share the transaction's NOW(); role DESC keeps user first.
+        messages = []
         for role, content, src in (("user", prompt, None), ("assistant", answer, sources)):
-            self.execute(
-                "INSERT INTO messages (user_id, chat_id, role, content, sources)"
-                " VALUES (%s, %s, %s, %s, %s)",
-                [self.user_id, chat_id, role, content, Jsonb(src or [])],
-            )
-        return chat_id
+            messages.append(self.fetch_one(
+                "INSERT INTO messages (user_id, chat_id, role, content, sources, structured)"
+                f" VALUES (%s, %s, %s, %s, %s, %s) RETURNING {self._MSG_COLS}",
+                [self.user_id, chat_id, role, content, Jsonb(src or []), Jsonb(structured) if role == "assistant" and structured else None],
+            ))
+        return tuple(messages)
+
+    def append_assistant(self, chat_id: str, content: str, structured: dict) -> dict:
+        self.execute("UPDATE chats SET updated_at = NOW() WHERE id = %s", [chat_id])
+        return self.fetch_one(
+            f"INSERT INTO messages (user_id, chat_id, role, content, structured) VALUES (%s, %s, 'assistant', %s, %s) RETURNING {self._MSG_COLS}",
+            [self.user_id, chat_id, content, Jsonb(structured)],
+        )
 
     def delete_chat(self, chat_id: str) -> None:
         self.execute("DELETE FROM chats WHERE id = %s", [chat_id])
