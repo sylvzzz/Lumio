@@ -12,6 +12,12 @@ try {
   await context.request.put('/api/user/', { data: { name: 'Fitness Review', language: 'en' } })
   const auth = await context.request.get('/api/me')
   assert.equal(auth.status(), 200, await auth.text())
+  const planFood = await context.request.post('/api/fitness/foods/custom/', { data: { name: 'Planned oats', serving_size: 'Per 100 g', calories: 380, protein_g: 13, carbs_g: 68, fat_g: 7 } })
+  assert.equal(planFood.status(), 200, await planFood.text())
+  const planFoodData = await planFood.json()
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Lisbon' })
+  const mealPlan = await context.request.post('/api/fitness/meal-plans/', { data: { title: 'Review week', start_date: today, end_date: today, meals: [{ planned_date: today, meal_type: 'breakfast', title: 'Breakfast', items: [{ food_id: planFoodData.id, quantity_g: 60 }] }] } })
+  assert.equal(mealPlan.status(), 200, await mealPlan.text())
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -28,7 +34,11 @@ try {
   }
 
   await page.goto('/fitness')
-  await page.getByRole('heading', { name: 'Fitness', exact: true }).waitFor()
+  try { await page.getByRole('heading', { name: 'Fitness', exact: true }).waitFor({ timeout: 10000 }) } catch (error) {
+    console.error('Fitness route diagnostics', { url: page.url(), errors, body: (await page.locator('body').innerText()).slice(0, 1500) })
+    await page.screenshot({ path: `${output}/fitness-route-failure.png`, fullPage: true })
+    throw error
+  }
   await page.getByRole('button', { name: 'Create custom food' }).click()
   await page.getByLabel('Food name').fill('Review oats')
   await page.getByLabel('Calories · kcal').last().fill('380')
@@ -38,7 +48,16 @@ try {
   await page.getByRole('button', { name: 'Save food', exact: true }).click()
   await page.getByRole('button', { name: 'Log food', exact: true }).click()
   await page.getByText('Review oats', { exact: true }).waitFor()
-  assert.equal((await context.request.get('/api/fitness/day/')).status(), 200)
+  await page.getByRole('heading', { name: 'Meal plans' }).waitFor()
+  await page.getByText('Planned oats', { exact: true }).waitFor()
+  await page.screenshot({ path: `${output}/fitness-meal-plan-desktop-light.png`, fullPage: true })
+  await page.getByRole('button', { name: 'Log meal' }).click()
+  await page.getByText('Planned meal added to your diary').waitFor()
+  await page.screenshot({ path: `${output}/fitness-meal-plan-consumed-desktop-light.png`, fullPage: true })
+  const dayState = await context.request.get('/api/fitness/day/', { params: { day: today } })
+  assert.equal(dayState.status(), 200)
+  const dayStateData = await dayState.json()
+  assert.ok(dayStateData.meals.some(meal => meal.food_name === 'Planned oats'))
   await page.screenshot({ path: `${output}/fitness-desktop-light.png`, fullPage: true })
   await page.evaluate(() => document.documentElement.classList.add('dark'))
   await page.screenshot({ path: `${output}/fitness-desktop-dark.png`, fullPage: true })

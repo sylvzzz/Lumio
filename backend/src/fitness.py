@@ -4,6 +4,7 @@ import math
 import os
 import threading
 import time
+from datetime import date
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -16,6 +17,64 @@ def scale_nutrients(per_100g: dict, quantity_g: float) -> dict:
     factor = quantity_g / 100
     return {key: round(float(per_100g.get(key, 0) or 0) * factor, 2)
             for key in ("calories", "protein_g", "carbs_g", "fat_g")}
+
+
+def prepare_meal_plan(db, fields: dict) -> dict:
+    """Resolve user-owned foods and create stable nutrient snapshots for a plan."""
+    title = str(fields.get("title", "")).strip()
+    start = date.fromisoformat(str(fields["start_date"]))
+    end = date.fromisoformat(str(fields["end_date"]))
+    if not title or len(title) > 160 or end < start or (end - start).days > 90:
+        raise ValueError("Meal plan title and date range are invalid")
+    meals = fields.get("meals") or []
+    if not meals or len(meals) > 100:
+        raise ValueError("A meal plan needs between 1 and 100 planned meals")
+    normalized = []
+    for meal_index, meal in enumerate(meals):
+        planned_date = date.fromisoformat(str(meal["planned_date"]))
+        meal_type = meal["meal_type"]
+        items = meal.get("items") or []
+        if planned_date < start or planned_date > end or meal_type not in {"breakfast", "lunch", "dinner", "snack"}:
+            raise ValueError("Meal is outside the plan date range or has an invalid type")
+        if not items or len(items) > 20:
+            raise ValueError("Each planned meal needs between 1 and 20 foods")
+        saved_items = []
+        for item_index, item in enumerate(items):
+            quantity = float(item["quantity_g"])
+            if not math.isfinite(quantity) or quantity <= 0 or quantity > 20000:
+                raise ValueError("Planned food quantity must be between 0 and 20000 g")
+            food = db.get_fitness_food(str(item["food_id"]))
+            if food is None:
+                raise ValueError("Meal plan contains an unavailable verified food")
+            saved_items.append({
+                "food_id": str(food["id"]), "food_name": food["name"],
+                "source": food["source"], "source_id": food["source_id"],
+                "quantity_g": quantity,
+                "calories_per_100g": float(food["calories"]),
+                "protein_per_100g": float(food["protein_g"]),
+                "carbs_per_100g": float(food["carbs_g"]),
+                "fat_per_100g": float(food["fat_g"]), "position": item_index,
+            })
+        normalized.append({"planned_date": planned_date.isoformat(), "meal_type": meal_type,
+                           "title": str(meal.get("title", ""))[:160], "position": meal_index, "items": saved_items})
+    source_document_id = fields.get("source_document_id")
+    return {"title": title, "start_date": start.isoformat(), "end_date": end.isoformat(),
+            "source_document_id": str(source_document_id) if source_document_id else None,
+            "meals": normalized}
+
+
+def shopping_list_text(items: list[dict], title: str, start_date: str, end_date: str) -> str:
+    """Format exact food references and gram totals without unsafe name merging."""
+    lines = [title.strip() or "Shopping list", f"{start_date} – {end_date}", "", "Ingredients"]
+    if not items:
+        lines.append("- No ingredients in this date range")
+    for item in items:
+        grams = float(item["quantity_g"])
+        amount = f"{grams:g} g"
+        attribution = f" ({item['source']})" if item.get("source") else ""
+        lines.append(f"- [ ] {item['food_name']} — {amount}{attribution}")
+    lines.extend(["", "Quantities for the selected planned meals. Verify package sizes while shopping."])
+    return "\n".join(lines)
 
 
 def search_open_food_facts(query: str, limit: int = 12) -> list[dict]:

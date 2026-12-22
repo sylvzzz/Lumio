@@ -129,5 +129,8 @@ All user-owned fitness tables have PostgreSQL row-level security policies scoped
 | `fitness_profiles` | Optional per-user height, weight, objectives, dietary restrictions/preferences, allergies, activity, equipment, training experience, schedule preferences and unit system. Age remains in Lumio's existing `users.age` field. |
 | `workout_templates` | User-owned reusable workout title and timestamps. Assistant changes use the existing revisioned approval plans. |
 | `workout_template_exercises` | Ordered, user-owned links from a template to shared or user-owned exercise definitions; exercise IDs are foreign-key checked. |
+| `meal_plans` | User-owned reusable date-bounded plans with an optional source document reference. Plans are distinct from daily diary records. |
+| `planned_meals` | Dated breakfast/lunch/dinner/snack entries, ordered within a plan. |
+| `planned_meal_items` | Food references and source/nutrient snapshots per 100 g plus planned quantity. Food IDs must belong to the same user. |
 
-Migration files `002`–`007` add these structures. Fitness records are not included in vector search; transactional totals and progress should use indexed SQL queries.
+`meal_entries.source_planned_item_id` optionally links consumed diary items to the source planned food. A partial unique index allows at most one consumed record per planned item, protecting retries. Deleting a plan preserves the diary snapshot and clears only this optional link. Shopping list aggregation sums quantities only for the same food ID and provider source. Migration files `002`–`008` add these structures. Fitness records are not included in vector search; transactional totals and progress should use indexed SQL queries.

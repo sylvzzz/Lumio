@@ -47,6 +47,7 @@ SQL
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/005_workout_tracking.sql
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/006_fitness_profile.sql
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/007_workout_templates.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/008_meal_planning.sql
 
     echo "Granting privileges to app user ..."
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql \
@@ -75,6 +76,7 @@ else
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/005_workout_tracking.sql
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/006_fitness_profile.sql
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/007_workout_templates.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/008_meal_planning.sql
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 <<SQL
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_plans TO "$DB_USER";
 GRANT SELECT, INSERT, UPDATE, DELETE ON nutrition_goals, meal_entries, workout_sessions TO "$DB_USER";

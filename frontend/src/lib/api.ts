@@ -170,6 +170,9 @@ export interface MealEntry { id: string; eaten_at: string; meal_type: 'breakfast
 export interface NutritionGoals { calories: number; protein_g: number; carbs_g: number; fat_g: number }
 export interface FitnessProfile { id: string; age: number | null; height_cm: number | null; weight_kg: number | null; objectives: string[]; activity_level: string | null; dietary_restrictions: string[]; allergies: string[]; dietary_preferences: string[]; training_experience: string | null; available_equipment: string[]; preferred_training_days: number[]; preferred_workout_minutes: number | null; measurement_system: 'metric' | 'imperial' }
 export interface FitnessDay { date: string; meals: MealEntry[]; totals: NutritionGoals; goals: NutritionGoals }
+export interface PlannedFood { id: string; food_id: string; food_name: string; source: string; source_id: string | null; quantity_g: number; calories_per_100g: number; protein_per_100g: number; carbs_per_100g: number; fat_per_100g: number; consumed: boolean }
+export interface PlannedMeal { id: string; planned_date: string; meal_type: MealEntry['meal_type']; title: string; totals: NutritionGoals; items: (PlannedFood & NutritionGoals)[] }
+export interface MealPlan { id: string; title: string; start_date: string; end_date: string; source_document_id: string | null; meals: PlannedMeal[] }
 export interface WorkoutSession { id: string; title: string; started_at: string; ended_at: string | null; notes: string }
 export interface ExerciseSet { id: string; set_number: number; reps: number; weight_kg: number; completed_at: string }
 export interface WorkoutExercise { id: string; exercise_id: string; name: string; muscle_group: string; equipment: string; instructions: string; position: number; sets: ExerciseSet[]; previous?: { reps: number; weight_kg: number } | null }
@@ -344,6 +347,12 @@ export const api = {
     deleteMeal: (id: string) => mutate<void>(`/fitness/meals/${id}/`, 'DELETE'),
     updateMeal: (id: string, body: Partial<Pick<MealEntry, 'meal_type' | 'food_name' | 'quantity_g'>>) => mutate<MealEntry>(`/fitness/meals/${id}/`, 'PATCH', body),
     repeatMeal: (id: string) => mutate<MealEntry>(`/fitness/meals/${id}/repeat/`, 'POST'),
+    mealPlans: () => fetchJSON<MealPlan[]>('/fitness/meal-plans/'),
+    mealPlan: (id: string) => fetchJSON<MealPlan>(`/fitness/meal-plans/${id}/`),
+    createMealPlan: (plan: Omit<MealPlan, 'id' | 'source_document_id'>) => mutate<MealPlan>('/fitness/meal-plans/', 'POST', plan),
+    duplicateMealPlan: (id: string) => mutate<MealPlan>(`/fitness/meal-plans/${id}/duplicate/`, 'POST', {}),
+    shoppingList: (start: string, end: string, planId?: string) => fetchJSON<{ food_id: string; food_name: string; source: string; quantity_g: number; meal_uses: number }[]>(`/fitness/shopping-list/?start=${start}&end=${end}${planId ? `&plan_id=${planId}` : ''}`),
+    consumePlannedMeal: (id: string, quantities: Record<string, number> = {}) => mutate<MealEntry[]>(`/fitness/planned-meals/${id}/consume/`, 'POST', { quantities }),
     workouts: () => fetchJSON<WorkoutSession[]>('/fitness/workouts/'),
     workoutTemplates: () => fetchJSON<WorkoutTemplate[]>('/fitness/workout-templates/'),
     startWorkoutTemplate: (id: string) => mutate<WorkoutDetail>(`/fitness/workout-templates/${id}/start/`, 'POST', {}),

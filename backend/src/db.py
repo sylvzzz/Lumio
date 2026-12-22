@@ -282,17 +282,92 @@ class DB:
 
     def list_meals(self, start: datetime, end: datetime) -> list[dict]:
         return self.fetch_all(
-            "SELECT id, eaten_at, meal_type, food_name, quantity_g, calories, protein_g, carbs_g, fat_g, source, source_id "
+            "SELECT id, eaten_at, meal_type, food_name, quantity_g, calories, protein_g, carbs_g, fat_g, source, source_id, source_planned_item_id "
             "FROM meal_entries WHERE eaten_at >= %s AND eaten_at < %s ORDER BY eaten_at, id", [start, end])
 
+    def list_meal_plans(self, limit: int = 30) -> list[dict]:
+        return self.fetch_all("SELECT id,title,start_date,end_date,source_document_id,created_at,updated_at FROM meal_plans ORDER BY updated_at DESC,id LIMIT %s", [min(max(limit,1),50)])
+
+    def meal_plan(self, plan_id: str, lock: bool = False) -> dict | None:
+        plan = self.fetch_one("SELECT id,title,start_date,end_date,source_document_id,created_at,updated_at FROM meal_plans WHERE id=%s" + (" FOR UPDATE" if lock else ""), [plan_id])
+        if plan is None:
+            return None
+        plan["meals"] = self.fetch_all("SELECT id,planned_date,meal_type,title,position FROM planned_meals WHERE plan_id=%s ORDER BY planned_date,CASE meal_type WHEN 'breakfast' THEN 0 WHEN 'lunch' THEN 1 WHEN 'dinner' THEN 2 ELSE 3 END,position,id", [plan_id])
+        for meal in plan["meals"]:
+            meal["items"] = self.fetch_all("SELECT i.id,i.food_id,i.food_name,i.source,i.source_id,i.quantity_g,i.calories_per_100g,i.protein_per_100g,i.carbs_per_100g,i.fat_per_100g,i.position,EXISTS(SELECT 1 FROM meal_entries e WHERE e.source_planned_item_id=i.id) AS consumed FROM planned_meal_items i WHERE i.planned_meal_id=%s ORDER BY i.position,i.id", [meal["id"]])
+            from .fitness import scale_nutrients
+            for item in meal["items"]:
+                item.update(scale_nutrients({"calories": item["calories_per_100g"], "protein_g": item["protein_per_100g"], "carbs_g": item["carbs_per_100g"], "fat_g": item["fat_per_100g"]}, float(item["quantity_g"])))
+            meal["totals"] = {key: round(sum(float(item[key]) for item in meal["items"]), 2) for key in ("calories", "protein_g", "carbs_g", "fat_g")}
+        return plan
+
+    def save_meal_plan(self, title: str, start_date: str, end_date: str, meals: list[dict], source_document_id: str | None = None, plan_id: str | None = None) -> dict:
+        if source_document_id and not self.fetch_one("SELECT id FROM documents WHERE id=%s", [source_document_id]):
+            raise ValueError("Source document not found")
+        with self.conn.transaction():
+            if plan_id:
+                existing = self.fetch_one("SELECT id FROM meal_plans WHERE id=%s FOR UPDATE", [plan_id])
+                if not existing:
+                    raise ValueError("Meal plan not found")
+                consumed = self.fetch_one("SELECT 1 AS found FROM planned_meal_items i JOIN planned_meals m ON m.id=i.planned_meal_id WHERE m.plan_id=%s AND EXISTS (SELECT 1 FROM meal_entries e WHERE e.source_planned_item_id=i.id) LIMIT 1", [plan_id])
+                if consumed:
+                    raise ValueError("A plan with consumed meals cannot be overwritten; duplicate it instead")
+                header = self.fetch_one("UPDATE meal_plans SET title=%s,start_date=%s,end_date=%s,source_document_id=%s,updated_at=NOW() WHERE id=%s RETURNING id", [title,start_date,end_date,source_document_id,plan_id])
+                self.execute("DELETE FROM planned_meals WHERE plan_id=%s", [plan_id])
+            else:
+                header = self.fetch_one("INSERT INTO meal_plans(user_id,title,start_date,end_date,source_document_id) VALUES(%s,%s,%s,%s,%s) RETURNING id", [self.user_id,title,start_date,end_date,source_document_id])
+            for meal in meals:
+                planned = self.fetch_one("INSERT INTO planned_meals(user_id,plan_id,planned_date,meal_type,title,position) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id", [self.user_id,header["id"],meal["planned_date"],meal["meal_type"],meal["title"],meal["position"]])
+                for item in meal["items"]:
+                    self.execute("INSERT INTO planned_meal_items(user_id,planned_meal_id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,planned["id"],item["food_id"],item["food_name"],item["source"],item.get("source_id"),item["quantity_g"],item["calories_per_100g"],item["protein_per_100g"],item["carbs_per_100g"],item["fat_per_100g"],item["position"]])
+            return self.meal_plan(header["id"])
+
+    def duplicate_meal_plan(self, plan_id: str, title: str | None = None) -> dict:
+        plan = self.meal_plan(plan_id)
+        if not plan:
+            raise ValueError("Meal plan not found")
+        duplicated = [{"planned_date": meal["planned_date"],"meal_type": meal["meal_type"],"title": meal["title"],"position": meal["position"],"items": [{key:item[key] for key in ("food_id","food_name","source","source_id","quantity_g","calories_per_100g","protein_per_100g","carbs_per_100g","fat_per_100g","position")} for item in meal["items"]]} for meal in plan["meals"]]
+        return self.save_meal_plan(title or f"{plan['title']} (copy)",plan["start_date"],plan["end_date"],duplicated,plan.get("source_document_id"))
+
+    def delete_meal_plan(self, plan_id: str) -> None:
+        # Consumed diary snapshots remain intact; their optional plan link is nulled by FK.
+        self.execute("DELETE FROM meal_plans WHERE id=%s", [plan_id])
+
+    def shopping_list(self, start_date: str, end_date: str, plan_ids: list[str] | None = None) -> list[dict]:
+        return self.fetch_all("SELECT i.food_id,i.food_name,i.source,i.source_id,ROUND(SUM(i.quantity_g),2) AS quantity_g,COUNT(DISTINCT m.id) AS meal_uses FROM planned_meal_items i JOIN planned_meals m ON m.id=i.planned_meal_id JOIN meal_plans p ON p.id=m.plan_id WHERE m.planned_date >= %s AND m.planned_date <= %s AND (%s::uuid[] IS NULL OR p.id=ANY(%s::uuid[])) GROUP BY i.food_id,i.food_name,i.source,i.source_id ORDER BY i.food_name,i.food_id", [start_date,end_date,plan_ids,plan_ids])
+
+    def planned_meal_item(self, item_id: str) -> dict | None:
+        return self.fetch_one("SELECT i.id,i.food_id,i.food_name,i.source,i.source_id,i.quantity_g,i.calories_per_100g,i.protein_per_100g,i.carbs_per_100g,i.fat_per_100g,m.planned_date,m.meal_type,m.id AS planned_meal_id FROM planned_meal_items i JOIN planned_meals m ON m.id=i.planned_meal_id WHERE i.id=%s", [item_id])
+
+    def consume_planned_meal(self, planned_meal_id: str, quantities: dict[str, float] | None = None, eaten_at: datetime | None = None) -> list[dict]:
+        meal = self.fetch_one("SELECT id,planned_date,meal_type FROM planned_meals WHERE id=%s", [planned_meal_id])
+        if not meal:
+            raise ValueError("Planned meal not found")
+        items = self.fetch_all("SELECT id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g FROM planned_meal_items WHERE planned_meal_id=%s ORDER BY position", [planned_meal_id])
+        quantities = quantities or {}
+        if set(quantities) - {item["id"] for item in items}:
+            raise ValueError("Quantity override references another planned meal")
+        from .fitness import scale_nutrients
+        consumed = []
+        for item in items:
+            quantity = quantities.get(item["id"], item["quantity_g"])
+            if quantity <= 0 or quantity > 20000:
+                raise ValueError("Quantity must be between 0 and 20000 g")
+            per_100 = {"calories":item["calories_per_100g"],"protein_g":item["protein_per_100g"],"carbs_g":item["carbs_per_100g"],"fat_g":item["fat_per_100g"]}
+            consumed.append(self.create_meal({"eaten_at":eaten_at or datetime.now(timezone.utc),"meal_type":meal["meal_type"],"food_id":item["food_id"],"food_name":item["food_name"],"source":item["source"],"source_id":item["source_id"],"quantity_g":quantity,"source_planned_item_id":item["id"],**scale_nutrients(per_100,quantity)}))
+        return consumed
+
     def get_meal(self, meal_id: str) -> dict | None:
-        return self.fetch_one("SELECT id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id,food_id,created_at FROM meal_entries WHERE id=%s", [meal_id])
+        return self.fetch_one("SELECT id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id,food_id,source_planned_item_id,created_at FROM meal_entries WHERE id=%s", [meal_id])
 
     def create_meal(self, meal: dict) -> dict:
         return self.fetch_one(
-            "INSERT INTO meal_entries (user_id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id,food_id) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id",
-            [self.user_id, meal["eaten_at"], meal["meal_type"], meal["food_name"], meal["quantity_g"], meal["calories"], meal["protein_g"], meal["carbs_g"], meal["fat_g"], meal["source"], meal.get("source_id"), meal.get("food_id")])
+            "INSERT INTO meal_entries (user_id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id,food_id,source_planned_item_id) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (user_id,source_planned_item_id) WHERE source_planned_item_id IS NOT NULL DO NOTHING "
+            "RETURNING id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id,food_id,source_planned_item_id",
+            [self.user_id, meal["eaten_at"], meal["meal_type"], meal["food_name"], meal["quantity_g"], meal["calories"], meal["protein_g"], meal["carbs_g"], meal["fat_g"], meal["source"], meal.get("source_id"), meal.get("food_id"), meal.get("source_planned_item_id")]) or self.fetch_one(
+                "SELECT id,eaten_at,meal_type,food_name,quantity_g,calories,protein_g,carbs_g,fat_g,source,source_id,food_id,source_planned_item_id FROM meal_entries WHERE user_id=%s AND source_planned_item_id=%s",
+                [self.user_id, meal.get("source_planned_item_id")])
 
     def update_meal(self, meal_id: str, fields: dict) -> dict | None:
         return self._update("meal_entries", meal_id, fields,

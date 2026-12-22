@@ -39,6 +39,8 @@ def entity(db, kind, entity_id, lock=False):
         return db.fitness_profile()
     if kind == 'workout_template':
         return db.workout_template(entity_id, lock=lock)
+    if kind == 'meal_plan':
+        return db.meal_plan(entity_id, lock=lock)
     table, cols, _ = ENTITIES[kind]
     return db.fetch_one(f'SELECT {getattr(db, cols)} FROM {table} WHERE id = %s' + (' FOR UPDATE' if lock else ''), [entity_id])
 
@@ -48,6 +50,11 @@ def writable(kind, row):
         return None
     # Normalize database UUIDs, Decimal values and datetimes to the same
     # canonical JSON representation used when the approval was prepared.
+    if kind == 'meal_plan':
+        return {'title': row['title'], 'start_date': str(row['start_date']), 'end_date': str(row['end_date']),
+                'source_document_id': str(row['source_document_id']) if row.get('source_document_id') else None,
+                'meals': [{'planned_date': str(meal['planned_date']), 'meal_type': meal['meal_type'], 'title': meal['title'],
+                           'items': [{'food_id': str(item['food_id']), 'quantity_g': float(item['quantity_g'])} for item in meal['items']]} for meal in row['meals']]}
     return FIELD_MODELS[kind].model_validate(
         {key: row.get(key) for key in FIELD_MODELS[kind].model_fields}
     ).model_dump(mode='json', exclude_unset=False)
@@ -141,20 +148,34 @@ def prepare_fields(db, action: ActionInput, before: dict | None, zone):
         from src.fitness import scale_nutrients
         fields = {} if before is None else writable('meal', before)
         fields.update(action.fields)
+        planned_item = db.planned_meal_item(str(fields['source_planned_item_id'])) if fields.get('source_planned_item_id') else None
+        if fields.get('source_planned_item_id') and not planned_item:
+            raise ValueError('Planned meal item no longer exists')
+        if planned_item:
+            fields.setdefault('food_id', planned_item['food_id'])
+            fields.setdefault('quantity_g', planned_item['quantity_g'])
+            fields.setdefault('meal_type', planned_item['meal_type'])
         if not fields.get('food_id') or not fields.get('quantity_g') or not fields.get('meal_type'):
             raise ValueError('Meal requires a verified food, quantity and type')
-        food = db.get_fitness_food(str(fields['food_id']))
+        food = db.get_fitness_food(str(fields['food_id'])) if planned_item is None else planned_item
         if food is None:
             raise ValueError('Verified food no longer exists')
         eaten_at = fields.get('eaten_at')
         if eaten_at is None:
             eaten_at = datetime.now(zone)
         eaten_at = aware(eaten_at, zone)
-        nutrients = {key: float(food[key]) for key in ('calories', 'protein_g', 'carbs_g', 'fat_g')}
+        nutrients = ({key: float(food[key]) for key in ('calories', 'protein_g', 'carbs_g', 'fat_g')} if planned_item is None else
+                     {'calories': float(food['calories_per_100g']), 'protein_g': float(food['protein_per_100g']), 'carbs_g': float(food['carbs_per_100g']), 'fat_g': float(food['fat_per_100g'])})
         return {'food_id': str(food['id']), 'food_name': food['name'], 'source': food['source'],
                 'source_id': food['source_id'], 'quantity_g': fields['quantity_g'],
                 'meal_type': fields['meal_type'], 'eaten_at': eaten_at.isoformat(),
+                'source_planned_item_id': fields.get('source_planned_item_id'),
                 **scale_nutrients(nutrients, fields['quantity_g'])}
+    if action.kind == 'meal_plan':
+        from src.fitness import prepare_meal_plan
+        fields = {} if before is None else writable('meal_plan', before)
+        fields.update(action.fields)
+        return prepare_meal_plan(db, fields)
     if action.kind in ('nutrition_goals', 'fitness_profile'):
         fields = writable(action.kind, before)
     elif action.kind == 'workout_template':
@@ -197,6 +218,9 @@ def apply(db, kind, entity_id, before, after):
         if kind == 'workout_template':
             db.delete_workout_template(entity_id)
             return None
+        if kind == 'meal_plan':
+            db.delete_meal_plan(entity_id)
+            return None
         getattr(db, f'delete_{kind}')(entity_id)
         return None
     if before is None:
@@ -219,6 +243,8 @@ def apply(db, kind, entity_id, before, after):
             return db.create_meal(fields)
         if kind == 'workout_template':
             return db.save_workout_template(after['title'], after['exercise_ids'])
+        if kind == 'meal_plan':
+            return db.save_meal_plan(after['title'], after['start_date'], after['end_date'], after['meals'], after.get('source_document_id'))
         return getattr(db, f'create_{kind}')(**after)
     fields = writable(kind, after)
     if kind == 'note':
@@ -232,4 +258,6 @@ def apply(db, kind, entity_id, before, after):
         return db.update_fitness_profile(fields)
     if kind == 'workout_template':
         return db.save_workout_template(fields['title'], fields['exercise_ids'], entity_id)
+    if kind == 'meal_plan':
+        return db.save_meal_plan(fields['title'], fields['start_date'], fields['end_date'], fields['meals'], fields.get('source_document_id'), entity_id)
     return getattr(db, f'update_{kind}')(entity_id, fields)
