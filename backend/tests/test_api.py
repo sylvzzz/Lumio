@@ -278,6 +278,30 @@ class ApiTests(unittest.TestCase):
         confirmed = self.client.post(f'/api/agent/plans/{plan_id}/decision/', json={'revision': 1, 'decision': 'confirm', 'approved': [proposal['actions'][0]['id']]})
         self.assertEqual(confirmed.json()['results'][0]['status'], 'success')
 
+    def test_training_program_persists_verified_exercise_targets_and_starts_session(self):
+        exercise = self.client.get('/api/fitness/exercises/', params={'q': 'bench'}).json()[0]
+        payload = {'title': 'Upper lower', 'objective': 'Hypertrophy', 'starts_on': '2026-12-28', 'duration_weeks': 8, 'sessions': [
+            {'week_number': 1, 'weekday': 0, 'title': 'Upper A', 'estimated_minutes': 45, 'exercises': [
+                {'exercise_id': exercise['id'], 'target_sets': 3, 'rep_min': 8, 'rep_max': 12, 'target_weight_kg': None, 'rest_seconds': 90}]}]}
+        created = self.client.post('/api/fitness/training-plans/', json=payload)
+        self.assertEqual(created.status_code, 200, created.text)
+        program = created.json()
+        self.assertEqual(program['sessions'][0]['exercises'][0]['exercise_id'], exercise['id'])
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get(f"/api/fitness/training-plans/{program['id']}/").status_code, 404)
+            self.assertEqual(foreign.post(f"/api/fitness/training-plans/{program['id']}/sessions/{program['sessions'][0]['id']}/start/").status_code, 404)
+        started = self.client.post(f"/api/fitness/training-plans/{program['id']}/sessions/{program['sessions'][0]['id']}/start/")
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual(started.json()['title'], 'Upper A')
+        self.assertEqual(started.json()['exercises'][0]['exercise_id'], exercise['id'])
+        proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'training_plan', 'operation': 'create', 'fields': payload}})
+        self.assertEqual(proposal.status_code, 200, proposal.text)
+        proposed = proposal.json()
+        confirmed = self.client.post(f"/api/agent/plans/{proposed['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [proposed['actions'][0]['id']]})
+        self.assertEqual(confirmed.json()['results'][0]['status'], 'success', confirmed.text)
+        self.assertEqual(self.client.get('/api/fitness/training-plans/').status_code, 200)
+
     def test_assistant_fitness_profile_update_is_approved_cancelled_and_isolated(self):
         profile = self.client.get('/api/fitness/profile/')
         self.assertEqual(profile.status_code, 200)

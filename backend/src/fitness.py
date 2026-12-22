@@ -63,6 +63,34 @@ def prepare_meal_plan(db, fields: dict) -> dict:
             "meals": normalized}
 
 
+def prepare_training_plan(db, fields: dict) -> dict:
+    title = str(fields.get('title', '')).strip()
+    objective = str(fields.get('objective', '')).strip()
+    starts_on = date.fromisoformat(str(fields['starts_on']))
+    weeks = int(fields['duration_weeks'])
+    sessions = fields.get('sessions') or []
+    if not title or len(title) > 160 or len(objective) > 200 or not 1 <= weeks <= 52 or not sessions or len(sessions) > weeks * 7:
+        raise ValueError('Training plan title, duration and sessions are invalid')
+    exercises = {str(item['id']): item for item in db.list_exercises()}
+    normalized, used_days = [], set()
+    for session in sessions:
+        week, weekday = int(session['week_number']), int(session['weekday'])
+        day = (week, weekday)
+        if not 1 <= week <= weeks or not 0 <= weekday <= 6 or day in used_days:
+            raise ValueError('Training plan has an invalid or duplicate week day')
+        used_days.add(day)
+        rows = []
+        for position, item in enumerate(session['exercises']):
+            exercise_id = str(item['exercise_id'])
+            if exercise_id not in exercises:
+                raise ValueError('Training plan references an unavailable exercise')
+            if int(item['rep_max']) < int(item['rep_min']):
+                raise ValueError('Training plan repetition range is invalid')
+            rows.append({**item, 'exercise_id': exercise_id, 'position': position})
+        normalized.append({**session, 'week_number': week, 'weekday': weekday, 'position': len(normalized), 'exercises': rows})
+    return {'title': title, 'objective': objective, 'starts_on': starts_on.isoformat(), 'duration_weeks': weeks, 'sessions': normalized}
+
+
 def shopping_list_text(items: list[dict], title: str, start_date: str, end_date: str) -> str:
     """Format exact food references and gram totals without unsafe name merging."""
     lines = [title.strip() or "Shopping list", f"{start_date} – {end_date}", "", "Ingredients"]

@@ -333,6 +333,14 @@ class DB:
         # Consumed diary snapshots remain intact; their optional plan link is nulled by FK.
         self.execute("DELETE FROM meal_plans WHERE id=%s", [plan_id])
 
+    def restore_meal_plan(self, plan_id: str, plan: dict) -> dict:
+        self.fetch_one("INSERT INTO meal_plans(id,user_id,title,start_date,end_date,source_document_id,created_at,updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id", [plan_id,self.user_id,plan['title'],plan['start_date'],plan['end_date'],plan.get('source_document_id'),plan.get('created_at') or datetime.now(timezone.utc),plan.get('updated_at') or datetime.now(timezone.utc)])
+        for meal in plan['meals']:
+            saved = self.fetch_one("INSERT INTO planned_meals(user_id,plan_id,planned_date,meal_type,title,position) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id", [self.user_id,plan_id,meal['planned_date'],meal['meal_type'],meal.get('title',''),meal.get('position',0)])
+            for item in meal['items']:
+                self.execute("INSERT INTO planned_meal_items(user_id,planned_meal_id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,saved['id'],item['food_id'],item['food_name'],item['source'],item.get('source_id'),item['quantity_g'],item['calories_per_100g'],item['protein_per_100g'],item['carbs_per_100g'],item['fat_per_100g'],item.get('position',0)])
+        return self.meal_plan(plan_id)
+
     def shopping_list(self, start_date: str, end_date: str, plan_ids: list[str] | None = None) -> list[dict]:
         return self.fetch_all("SELECT i.food_id,i.food_name,i.source,i.source_id,ROUND(SUM(i.quantity_g),2) AS quantity_g,COUNT(DISTINCT m.id) AS meal_uses FROM planned_meal_items i JOIN planned_meals m ON m.id=i.planned_meal_id JOIN meal_plans p ON p.id=m.plan_id WHERE m.planned_date >= %s AND m.planned_date <= %s AND (%s::uuid[] IS NULL OR p.id=ANY(%s::uuid[])) GROUP BY i.food_id,i.food_name,i.source,i.source_id ORDER BY i.food_name,i.food_id", [start_date,end_date,plan_ids,plan_ids])
 
@@ -439,7 +447,7 @@ class DB:
     def save_workout_template(self, title: str, exercise_ids: list[str], template_id: str | None = None) -> dict:
         # IDs are verified in the same RLS-scoped connection; the child rows
         # retain FK integrity while template ownership remains explicit.
-        valid = {row["id"] for row in self.list_exercises()}
+        valid = {str(row["id"]) for row in self.list_exercises()}
         if not exercise_ids or len(exercise_ids) > 30 or len(set(exercise_ids)) != len(exercise_ids) or any(item not in valid for item in exercise_ids):
             raise ValueError("Template exercises must be unique catalogue entries")
         with self.conn.transaction():
@@ -475,6 +483,54 @@ class DB:
         if not template:
             raise ValueError("Workout template not found")
         return self.start_active_workout(template["title"], template["exercise_ids"])
+
+    def training_plans(self) -> list[dict]:
+        return self.fetch_all("SELECT id,title,objective,starts_on,duration_weeks,created_at,updated_at FROM training_plans ORDER BY updated_at DESC,id LIMIT 50")
+
+    def training_plan(self, plan_id: str, lock: bool = False) -> dict | None:
+        plan = self.fetch_one("SELECT id,title,objective,starts_on,duration_weeks,created_at,updated_at FROM training_plans WHERE id=%s" + (" FOR UPDATE" if lock else ""), [plan_id])
+        if not plan: return None
+        plan["sessions"] = self.fetch_all("SELECT id,week_number,weekday,title,estimated_minutes,position FROM training_plan_sessions WHERE plan_id=%s ORDER BY week_number,weekday,position", [plan_id])
+        for session in plan["sessions"]:
+            session["exercises"] = self.fetch_all("SELECT pe.id,pe.exercise_id,e.name,e.muscle_group,e.equipment,e.instructions,pe.target_sets,pe.rep_min,pe.rep_max,pe.target_weight_kg,pe.rest_seconds,pe.position FROM training_plan_exercises pe JOIN exercises e ON e.id=pe.exercise_id WHERE pe.session_id=%s ORDER BY pe.position", [session["id"]])
+        return plan
+
+    def save_training_plan(self, title: str, objective: str, starts_on: str, duration_weeks: int, sessions: list[dict], plan_id: str | None = None) -> dict:
+        valid = {str(row["id"]) for row in self.list_exercises()}
+        if not sessions or len(sessions) > duration_weeks * 7:
+            raise ValueError("Training plan session count is invalid")
+        if any(not session["exercises"] or any(item["exercise_id"] not in valid for item in session["exercises"]) for session in sessions):
+            raise ValueError("Training plan contains an unavailable exercise")
+        with self.conn.transaction():
+            if plan_id:
+                row = self.fetch_one("UPDATE training_plans SET title=%s,objective=%s,starts_on=%s,duration_weeks=%s,updated_at=NOW() WHERE id=%s RETURNING id", [title,objective,starts_on,duration_weeks,plan_id])
+                if not row: raise ValueError("Training plan not found")
+                self.execute("DELETE FROM training_plan_sessions WHERE plan_id=%s", [plan_id])
+            else:
+                row = self.fetch_one("INSERT INTO training_plans(user_id,title,objective,starts_on,duration_weeks) VALUES(%s,%s,%s,%s,%s) RETURNING id", [self.user_id,title,objective,starts_on,duration_weeks])
+            for session in sessions:
+                saved = self.fetch_one("INSERT INTO training_plan_sessions(user_id,plan_id,week_number,weekday,title,estimated_minutes,position) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id", [self.user_id,row["id"],session["week_number"],session["weekday"],session["title"],session["estimated_minutes"],session["position"]])
+                for item in session["exercises"]:
+                    self.execute("INSERT INTO training_plan_exercises(user_id,session_id,exercise_id,target_sets,rep_min,rep_max,target_weight_kg,rest_seconds,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,saved["id"],item["exercise_id"],item["target_sets"],item["rep_min"],item["rep_max"],item.get("target_weight_kg"),item["rest_seconds"],item["position"]])
+            return self.training_plan(row["id"])
+
+    def delete_training_plan(self, plan_id: str) -> None:
+        self.execute("DELETE FROM training_plans WHERE id=%s", [plan_id])
+
+    def restore_training_plan(self, plan_id: str, plan: dict) -> dict:
+        self.fetch_one("INSERT INTO training_plans(id,user_id,title,objective,starts_on,duration_weeks,created_at,updated_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id", [plan_id,self.user_id,plan['title'],plan['objective'],plan['starts_on'],plan['duration_weeks'],plan.get('created_at') or datetime.now(timezone.utc),plan.get('updated_at') or datetime.now(timezone.utc)])
+        for session in plan['sessions']:
+            saved = self.fetch_one("INSERT INTO training_plan_sessions(user_id,plan_id,week_number,weekday,title,estimated_minutes,position) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id", [self.user_id,plan_id,session['week_number'],session['weekday'],session['title'],session['estimated_minutes'],session.get('position',0)])
+            for item in session['exercises']:
+                self.execute("INSERT INTO training_plan_exercises(user_id,session_id,exercise_id,target_sets,rep_min,rep_max,target_weight_kg,rest_seconds,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,saved['id'],item['exercise_id'],item['target_sets'],item['rep_min'],item['rep_max'],item.get('target_weight_kg'),item['rest_seconds'],item.get('position',0)])
+        return self.training_plan(plan_id)
+
+    def start_training_plan_session(self, plan_id: str, session_id: str) -> dict:
+        plan = self.training_plan(plan_id)
+        if not plan: raise ValueError("Training plan not found")
+        session = next((item for item in plan["sessions"] if item["id"] == session_id), None)
+        if not session: raise ValueError("Training plan session not found")
+        return self.start_active_workout(session["title"], [str(item["exercise_id"]) for item in session["exercises"]])
 
     def create_exercise(self, values: dict) -> dict:
         return self.fetch_one("INSERT INTO exercises(user_id,name,muscle_group,equipment,instructions) VALUES(%s,%s,%s,%s,%s) RETURNING id,name,muscle_group,equipment,instructions,TRUE AS custom", [self.user_id,values["name"],values["muscle_group"],values["equipment"],values["instructions"]])

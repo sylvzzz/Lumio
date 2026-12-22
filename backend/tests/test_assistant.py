@@ -69,6 +69,8 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn('search_food', contextual.tool_models)
         plans = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'get_meal_plans', 'get_meal_plan', 'generate_shopping_list', 'submit_response'})
         self.assertEqual({tool['function']['name'] for tool in plans.tools}, {'get_meal_plans', 'get_meal_plan', 'generate_shopping_list', 'submit_response'})
+        training = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'get_training_plans', 'get_training_plan', 'search_exercises', 'submit_response'})
+        self.assertEqual({tool['function']['name'] for tool in training.tools}, {'get_training_plans', 'get_training_plan', 'search_exercises', 'submit_response'})
 
 
 @unittest.skipUnless(os.environ.get('LUMIO_TEST_DATABASE_URL'), 'Temporary PostgreSQL test database required')

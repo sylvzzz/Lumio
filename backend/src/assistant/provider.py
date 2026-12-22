@@ -6,7 +6,7 @@ from openai import BadRequestError, UnprocessableEntityError
 
 from .schema import AgentReply, ExerciseSearchInput, FoodSearchInput, HistoryInput, MealPlansInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput
 
-TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'conversation_history': HistoryInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'submit_response': AgentReply}
+TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'conversation_history': HistoryInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'get_training_plans': HistoryInput, 'get_training_plan': MealPlansInput, 'submit_response': AgentReply}
 DESCRIPTIONS = {
     'search_workspace': 'Search authenticated workspace records. Use IDs from previous turns or query/paginate to disambiguate. Calendar ranges are half-open.',
     'conversation_history': 'Read earlier messages in the current conversation in chronological pages for summaries and references.',
@@ -22,6 +22,8 @@ DESCRIPTIONS = {
     'search_exercises': 'Search the user-visible exercise catalogue. Use returned IDs only; do not invent exercises or identifiers.',
     'get_workout_history': 'Read completed workout sessions and recorded sets, optionally filtered by an exercise name.',
     'get_workout_templates': 'List the authenticated user workout templates and verified exercise IDs for follow-up edits or starting a workout.',
+    'get_training_plans': 'List saved, persistent training programs. Use only in Fitness planning requests.',
+    'get_training_plan': 'Read one saved multi-week training plan by verified ID.',
     'submit_response': 'Return the final answer and proposed actions. This tool never executes changes.',
 }
 

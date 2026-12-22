@@ -13,7 +13,7 @@ import { useLabel } from './labels'
 
 export interface VisualProps { block: VisualBlock; chat: string; onSend: (text: string) => void }
 
-const paths = { note: 'notes', task: 'tasks', event: 'calendar', meal: 'fitness', meal_plan: 'fitness', nutrition_goals: 'fitness', fitness_profile: 'settings', workout_template: 'fitness' }
+const paths = { note: 'notes', task: 'tasks', event: 'calendar', meal: 'fitness', meal_plan: 'fitness', training_plan: 'fitness', nutrition_goals: 'fitness', fitness_profile: 'settings', workout_template: 'fitness' }
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {
   return <section className="rounded-xl border border-border/50 p-3 space-y-3 min-w-0 text-left bg-card">{title && <h3 className="text-sm font-semibold break-words">{title}</h3>}{children}</section>
 }

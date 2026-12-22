@@ -41,6 +41,8 @@ def entity(db, kind, entity_id, lock=False):
         return db.workout_template(entity_id, lock=lock)
     if kind == 'meal_plan':
         return db.meal_plan(entity_id, lock=lock)
+    if kind == 'training_plan':
+        return db.training_plan(entity_id, lock=lock)
     table, cols, _ = ENTITIES[kind]
     return db.fetch_one(f'SELECT {getattr(db, cols)} FROM {table} WHERE id = %s' + (' FOR UPDATE' if lock else ''), [entity_id])
 
@@ -55,6 +57,10 @@ def writable(kind, row):
                 'source_document_id': str(row['source_document_id']) if row.get('source_document_id') else None,
                 'meals': [{'planned_date': str(meal['planned_date']), 'meal_type': meal['meal_type'], 'title': meal['title'],
                            'items': [{'food_id': str(item['food_id']), 'quantity_g': float(item['quantity_g'])} for item in meal['items']]} for meal in row['meals']]}
+    if kind == 'training_plan':
+        return {'title': row['title'], 'objective': row['objective'], 'starts_on': str(row['starts_on']), 'duration_weeks': row['duration_weeks'],
+                'sessions': [{'week_number': session['week_number'], 'weekday': session['weekday'], 'title': session['title'], 'estimated_minutes': session['estimated_minutes'],
+                              'exercises': [{'exercise_id': str(item['exercise_id']), 'target_sets': item['target_sets'], 'rep_min': item['rep_min'], 'rep_max': item['rep_max'], 'target_weight_kg': item['target_weight_kg'], 'rest_seconds': item['rest_seconds']} for item in session['exercises']]} for session in row['sessions']]}
     return FIELD_MODELS[kind].model_validate(
         {key: row.get(key) for key in FIELD_MODELS[kind].model_fields}
     ).model_dump(mode='json', exclude_unset=False)
@@ -176,6 +182,11 @@ def prepare_fields(db, action: ActionInput, before: dict | None, zone):
         fields = {} if before is None else writable('meal_plan', before)
         fields.update(action.fields)
         return prepare_meal_plan(db, fields)
+    if action.kind == 'training_plan':
+        from src.fitness import prepare_training_plan
+        fields = {} if before is None else writable('training_plan', before)
+        fields.update(action.fields)
+        return prepare_training_plan(db, fields)
     if action.kind in ('nutrition_goals', 'fitness_profile'):
         fields = writable(action.kind, before)
     elif action.kind == 'workout_template':
@@ -221,12 +232,19 @@ def apply(db, kind, entity_id, before, after):
         if kind == 'meal_plan':
             db.delete_meal_plan(entity_id)
             return None
+        if kind == 'training_plan':
+            db.delete_training_plan(entity_id)
+            return None
         getattr(db, f'delete_{kind}')(entity_id)
         return None
     if before is None:
         if entity_id:  # Undo a deletion, preserving original identity and creation time.
             if kind == 'workout_template':
                 return db.restore_workout_template(entity_id, after)
+            if kind == 'meal_plan':
+                return db.restore_meal_plan(entity_id, after)
+            if kind == 'training_plan':
+                return db.restore_training_plan(entity_id, after)
             if kind == 'meal':
                 fields = dict(after)
                 fields['eaten_at'] = datetime.fromisoformat(fields['eaten_at'])
@@ -245,6 +263,8 @@ def apply(db, kind, entity_id, before, after):
             return db.save_workout_template(after['title'], after['exercise_ids'])
         if kind == 'meal_plan':
             return db.save_meal_plan(after['title'], after['start_date'], after['end_date'], after['meals'], after.get('source_document_id'))
+        if kind == 'training_plan':
+            return db.save_training_plan(after['title'],after['objective'],after['starts_on'],after['duration_weeks'],after['sessions'])
         return getattr(db, f'create_{kind}')(**after)
     fields = writable(kind, after)
     if kind == 'note':
@@ -260,4 +280,6 @@ def apply(db, kind, entity_id, before, after):
         return db.save_workout_template(fields['title'], fields['exercise_ids'], entity_id)
     if kind == 'meal_plan':
         return db.save_meal_plan(fields['title'], fields['start_date'], fields['end_date'], fields['meals'], fields.get('source_document_id'), entity_id)
+    if kind == 'training_plan':
+        return db.save_training_plan(fields['title'],fields['objective'],fields['starts_on'],fields['duration_weeks'],fields['sessions'],entity_id)
     return getattr(db, f'update_{kind}')(entity_id, fields)

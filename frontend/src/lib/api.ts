@@ -179,6 +179,9 @@ export interface WorkoutExercise { id: string; exercise_id: string; name: string
 export interface WorkoutDetail extends WorkoutSession { exercises: WorkoutExercise[] }
 export interface Exercise { id: string; name: string; muscle_group: string; equipment: string; instructions: string; custom: boolean }
 export interface WorkoutTemplate { id: string; title: string; exercise_ids: string[]; exercise_names: string[]; created_at: string; updated_at: string }
+export interface TrainingPlanExercise { id: string; exercise_id: string; name: string; muscle_group: string; equipment: string; target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number }
+export interface TrainingPlanSession { id: string; week_number: number; weekday: number; title: string; estimated_minutes: number; exercises: TrainingPlanExercise[] }
+export interface TrainingPlan { id: string; title: string; objective: string; starts_on: string; duration_weeks: number; sessions: TrainingPlanSession[] }
 
 export type LoginErrorCode =
   | 'invalid' | 'rate_limited' | 'failed'
@@ -356,6 +359,9 @@ export const api = {
     workouts: () => fetchJSON<WorkoutSession[]>('/fitness/workouts/'),
     workoutTemplates: () => fetchJSON<WorkoutTemplate[]>('/fitness/workout-templates/'),
     startWorkoutTemplate: (id: string) => mutate<WorkoutDetail>(`/fitness/workout-templates/${id}/start/`, 'POST', {}),
+    trainingPlans: () => fetchJSON<Omit<TrainingPlan, 'sessions'>[]>('/fitness/training-plans/'),
+    trainingPlan: (id: string) => fetchJSON<TrainingPlan>(`/fitness/training-plans/${id}/`),
+    startTrainingPlanSession: (planId: string, sessionId: string) => mutate<WorkoutDetail>(`/fitness/training-plans/${planId}/sessions/${sessionId}/start/`, 'POST', {}),
     addWorkout: (title: string, notes = '') => mutate<WorkoutSession>('/fitness/workouts/', 'POST', { title, notes }),
     exercises: (query = '') => fetchJSON<Exercise[]>(`/fitness/exercises/?q=${encodeURIComponent(query)}`),
     createExercise: (exercise: Omit<Exercise, 'id' | 'custom'>) => mutate<Exercise>('/fitness/exercises/', 'POST', exercise),
