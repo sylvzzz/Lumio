@@ -259,6 +259,25 @@ class ApiTests(unittest.TestCase):
             register(foreign)
             self.assertEqual(foreign.get(f"/api/fitness/meal-plans/{saved[0]['id']}/").status_code, 404)
 
+    def test_assistant_shopping_list_saves_deterministic_notes_checklist(self):
+        food = self.client.post('/api/fitness/foods/custom/', json={'name': 'Arroz cozido', 'calories': 130, 'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3}).json()
+        saved = self.client.post('/api/fitness/meal-plans/', json={'title': 'Semana leve', 'start_date': '2026-12-22', 'end_date': '2026-12-23', 'meals': [
+            {'planned_date': '2026-12-22', 'meal_type': 'lunch', 'title': 'Almoço', 'items': [{'food_id': food['id'], 'quantity_g': 250}]}]}).json()
+        reply = {'text': 'Preparei a lista para guardares.', 'actions': [{'kind': 'note', 'operation': 'create', 'fields': {
+            'title': 'Compras', 'content': 'Compras\n2026-12-22 – 2026-12-23\n\nIngredients\n- [ ] Arroz cozido — 250 g (manual)\n\nQuantities for the selected planned meals. Verify package sizes while shopping.'}}]}
+        call = {'id': 'shopping', 'name': 'generate_shopping_list', 'arguments': json.dumps({'plan_id': saved['id'], 'start_date': '2026-12-22', 'end_date': '2026-12-23'})}
+        assistant_message = {'content': '', 'tool_calls': [{'id': call['id'], 'type': 'function', 'function': {'name': call['name'], 'arguments': call['arguments']}}]}
+        turns = [([call], '', assistant_message), test_turn(reply)]
+        with patch.object(self.api, '_interpret_request', return_value=(True, '')), patch.object(self.api, '_rag', side_effect=RuntimeError('test retrieval unavailable')), patch.object(ProviderAdapter, 'turn', side_effect=turns):
+            response = self.client.post('/api/chat-messages/stream/', json={'session': self.chat, 'content': 'Cria uma lista de compras para esta semana e guarda nas notas', 'timezone': 'Europe/Lisbon'})
+        self.assertEqual(response.status_code, 200, response.text)
+        event = next(block for block in response.text.split('\n\n') if block.startswith('event: done'))
+        plan_id = json.loads(event.split('data: ', 1)[1])['ai_response']['structured']['components'][0]['plan_id']
+        proposal = self.client.get(f'/api/agent/plans/{plan_id}/').json()
+        self.assertIn('- [ ] Arroz cozido — 250 g (manual)', proposal['actions'][0]['after']['content'])
+        confirmed = self.client.post(f'/api/agent/plans/{plan_id}/decision/', json={'revision': 1, 'decision': 'confirm', 'approved': [proposal['actions'][0]['id']]})
+        self.assertEqual(confirmed.json()['results'][0]['status'], 'success')
+
     def test_assistant_fitness_profile_update_is_approved_cancelled_and_isolated(self):
         profile = self.client.get('/api/fitness/profile/')
         self.assertEqual(profile.status_code, 200)

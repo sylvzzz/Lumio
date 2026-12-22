@@ -22,13 +22,14 @@ Nutrio's useful references include Open Food Facts search and attribution, servi
 - [x] Add persistent meal plans and planned meals with user RLS, real user-owned food references, source attribution and nutrient snapshots, bounded date ranges, duplication, deterministic per-meal totals, shopping-list aggregation and idempotent planned-to-consumed logging.
 - [x] Add context-selected assistant meal-plan lookup and shopping-list tools; meal plan create/update proposals use the shared approval executor. Planned meals remain separate from diary entries until explicit consumption.
 - [x] Add Fitness UI for saved meal plans, duplication, explicit planned-meal logging and shopping-list quantities.
+- [x] Return deterministic, editable Markdown shopping-checklist content from the shopping-list tool for approval-gated creation through Lumio Notes; preserve the saved plan title and selected date range.
 - [x] Add localized structured approval previews/editing for meals, targets and fitness profile updates; confirmation invalidates Fitness/profile query data.
 - [x] Lazy-load route pages and the AI panel; reduce the initial JavaScript entry bundle below the configured warning threshold.
 - [x] Verify authenticated APIs, RLS isolation, idempotent migrations, calculation validation, approved multi-food and workout-template writes, and browser journeys for food search/approval plus existing productivity writes. The browser scripts the model tool response; it does not verify a live LLM conversation.
 - [x] Review rendered Fitness against Notes and capture desktop light/dark and mobile dark screenshots under `/tmp/lumio-fitness-review`.
 - [x] Add an optional structured fitness profile/preferences surface and approved assistant updates; profile context is retrieved only for relevant requests.
 - [ ] Add progress reporting (weight, weekly nutrition and training progression).
-- [ ] Integrate shopping list previews with Lumio Notes using the existing note tool and a combined approval; add category metadata and editable checked shopping-list state.
+- [ ] Add category metadata and editable checked shopping-list state; verify assistant Notes workflow with live provider.
 - [ ] Extend the assistant approval plan system from workout templates to multi-week training plans, scheduled sessions and linked calendar scheduling; templates can currently be created/edited/deleted and started.
 - [ ] Add assistant-driven structured meal-plan generation, document source extraction and meal replacements. Persistent plans can currently be created/edited through the shared approval contract and user-facing API, but the live provider workflow is blocked by the invalid development key described below.
 - [ ] Verify real provider driven conversations end to end. Attempted with a disposable user and configured development provider on 2026-12-22; provider returned HTTP 401 `Invalid API Key` on the first request. No prompt was processed. Scripted provider tests continue to validate the tool/approval path; live latency/token behavior is unavailable until a valid dev key is configured.

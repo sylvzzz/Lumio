@@ -3,13 +3,18 @@ import os
 import unittest
 from unittest.mock import patch
 
-from src.fitness import scale_nutrients, search_open_food_facts, search_usda_fdc
+from src.fitness import scale_nutrients, search_open_food_facts, search_usda_fdc, shopping_list_text
 
 
 class FitnessDomainTests(unittest.TestCase):
     def test_scales_nutrients_deterministically(self):
         result = scale_nutrients({"calories": 123.4, "protein_g": 8.15, "carbs_g": 10, "fat_g": 2}, 150)
         self.assertEqual(result, {"calories": 185.1, "protein_g": 12.23, "carbs_g": 15, "fat_g": 3})
+
+    def test_shopping_list_is_editable_checklist_with_exact_quantities(self):
+        content = shopping_list_text([{"food_name": "Arroz cozido", "source": "USDA FoodData Central", "quantity_g": 250}], "Shopping list — Week plan", "2026-12-21", "2026-12-27")
+        self.assertIn("- [ ] Arroz cozido — 250 g (USDA FoodData Central)", content)
+        self.assertIn("2026-12-21 – 2026-12-27", content)
 
     def test_food_search_filters_incomplete_and_caps_results(self):
         products = [{"code": str(i), "product_name_pt": f"Food {i}", "nutriments": {
