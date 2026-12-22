@@ -1,0 +1,126 @@
+"""Fitness domain calculations and Open Food Facts integration."""
+import json
+import math
+import os
+import threading
+import time
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+_search_cache: dict[str, tuple[float, list[dict]]] = {}
+_search_lock = threading.Lock()
+
+
+def scale_nutrients(per_100g: dict, quantity_g: float) -> dict:
+    """Deterministic macro scaling; provider values are kept to 2 decimals."""
+    factor = quantity_g / 100
+    return {key: round(float(per_100g.get(key, 0) or 0) * factor, 2)
+            for key in ("calories", "protein_g", "carbs_g", "fat_g")}
+
+
+def search_open_food_facts(query: str, limit: int = 12) -> list[dict]:
+    cache_key = f"{query.strip().casefold()}:{min(max(limit, 1), 20)}"
+    now = time.monotonic()
+    with _search_lock:
+        cached = _search_cache.get(cache_key)
+        if cached and now - cached[0] < 900:
+            return [dict(food) for food in cached[1]]
+    params = urlencode({"search_terms": query, "search_simple": "1", "action": "process", "json": "1", "lc": "pt",
+                        "page_size": min(max(limit, 1), 20), "fields": "code,product_name,product_name_pt,product_name_en,nutriments,serving_size"})
+    request = Request("https://world.openfoodfacts.org/cgi/search.pl?" + params,
+                      headers={"User-Agent": "Lumio/1.0 (fitness nutrition)", "Accept": "application/json"})
+    with urlopen(request, timeout=5) as response:
+        payload = json.loads(response.read(2_000_000))
+    foods = []
+    for product in payload.get("products", []):
+        n = product.get("nutriments") or {}
+        name = product.get("product_name_pt") or product.get("product_name") or product.get("product_name_en")
+        if not name or n.get("energy-kcal_100g") is None:
+            continue
+        try:
+            values = {"calories": float(n["energy-kcal_100g"]),
+                      "protein_g": float(n.get("proteins_100g", 0) or 0),
+                      "carbs_g": float(n.get("carbohydrates_100g", 0) or 0),
+                      "fat_g": float(n.get("fat_100g", 0) or 0)}
+            if any(not math.isfinite(v) or v < 0 for v in values.values()):
+                continue
+            if values["calories"] > 1000 or any(values[key] > 100 for key in ("protein_g", "carbs_g", "fat_g")):
+                continue
+            if sum(values[key] for key in ("protein_g", "carbs_g", "fat_g")) > 110:
+                continue
+        except (TypeError, ValueError):
+            continue
+        code = str(product.get("code") or "")
+        foods.append({"id": code, "source_id": code, "source": "open_food_facts", "name": name[:200], "serving_size": str(product.get("serving_size") or ""), **values})
+    foods = foods[:limit]
+    with _search_lock:
+        if len(_search_cache) >= 128:
+            oldest = min(_search_cache, key=lambda key: _search_cache[key][0])
+            _search_cache.pop(oldest, None)
+        _search_cache[cache_key] = (time.monotonic(), foods)
+    return [dict(food) for food in foods]
+
+
+def search_usda_fdc(query: str, limit: int = 8) -> list[dict]:
+    """Search generic USDA foods when an operator-configured server key exists."""
+    api_key = os.environ.get("USDA_FDC_API_KEY", "").strip()
+    if not api_key:
+        return []
+    request = Request(
+        "https://api.nal.usda.gov/fdc/v1/foods/search?" + urlencode({"api_key": api_key}),
+        data=json.dumps({"query": query, "dataType": ["Foundation", "SR Legacy", "Survey"], "pageSize": min(max(limit, 1), 12)}).encode(),
+        headers={"User-Agent": "Lumio/1.0 (fitness nutrition)", "Accept": "application/json", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=5) as response:
+        payload = json.loads(response.read(2_000_000))
+    foods = []
+    for item in payload.get("foods", []):
+        nutrients = {str(n.get("nutrientId")): n for n in item.get("foodNutrients", []) if isinstance(n, dict)}
+        kcal = nutrients.get("1008", {}).get("value")
+        if kcal is None and nutrients.get("1062", {}).get("value") is not None:
+            kcal = float(nutrients["1062"]["value"]) / 4.184
+        values = {"calories": kcal, "protein_g": nutrients.get("1003", {}).get("value"),
+                  "carbs_g": nutrients.get("1005", {}).get("value"), "fat_g": nutrients.get("1004", {}).get("value")}
+        if not item.get("description") or any(v is None for v in values.values()):
+            continue
+        try:
+            values = {key: float(value) for key, value in values.items()}
+            if any(not math.isfinite(value) or value < 0 for value in values.values()):
+                continue
+            if values["calories"] > 1000 or any(values[key] > 100 for key in ("protein_g", "carbs_g", "fat_g")):
+                continue
+            if sum(values[key] for key in ("protein_g", "carbs_g", "fat_g")) > 110:
+                continue
+        except (TypeError, ValueError):
+            continue
+        source_id = str(item.get("fdcId") or "")
+        foods.append({"id": f"fdc:{source_id}", "source_id": source_id, "source": "usda_fdc",
+                      "name": str(item["description"])[:200], "serving_size": "Per 100 g", **values})
+    return foods[:limit]
+
+
+def search_food_providers(query: str, limit: int = 12) -> tuple[list[dict], str]:
+    """Prefer EU/label coverage from OFF and add authoritative generic foods from FDC."""
+    has_usda = bool(os.environ.get("USDA_FDC_API_KEY", "").strip())
+    off_failed = False
+    usda_failed = False
+    try:
+        off = search_open_food_facts(query, max(1, limit - 4) if has_usda else limit)
+    except (OSError, ValueError):
+        off = []
+        off_failed = True
+    try:
+        usda = search_usda_fdc(query, min(4, limit)) if has_usda else []
+    except (OSError, ValueError):
+        usda = []
+        usda_failed = True
+    providers = []
+    if off:
+        providers.append("Open Food Facts (ODbL)")
+    if usda:
+        providers.append("USDA FoodData Central (public domain)")
+    foods = off + usda
+    if not foods and off_failed and (not has_usda or usda_failed):
+        raise OSError("No food data provider is currently available")
+    return foods[:limit], " · ".join(providers)

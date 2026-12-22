@@ -12,7 +12,7 @@ import { useLabel } from './labels'
 function useActionLabels() {
   const l = useLabel()
   return {
-    kind: { note: l('Nota', 'Note'), task: l('Tarefa', 'Task'), event: l('Evento', 'Event') },
+    kind: { note: l('Nota', 'Note'), task: l('Tarefa', 'Task'), event: l('Evento', 'Event'), meal: l('Refeição', 'Meal'), nutrition_goals: l('Objetivos nutricionais', 'Nutrition targets'), fitness_profile: l('Perfil de fitness', 'Fitness profile'), workout_template: l('Modelo de treino', 'Workout template') },
     op: { create: l('Criar', 'Create'), update: l('Editar', 'Edit'), append: l('Acrescentar', 'Append'), delete: l('Eliminar', 'Delete'), undo: l('Desfazer', 'Undo') },
     status: { pending: l('A aguardar confirmação', 'Awaiting confirmation'), completed: l('Operação concluída', 'Operation completed'), partial: l('Operação parcialmente concluída', 'Partially completed'), failed: l('Operação falhou', 'Operation failed'), cancelled: l('Cancelada', 'Cancelled'), expired: l('Confirmação expirada', 'Confirmation expired') },
     errors: { entity_changed: l('A entidade foi alterada entretanto.', 'The entity has changed since the preview.'), calendar_changed: l('Os conflitos do calendário mudaram. Cria uma nova proposta.', 'Calendar conflicts changed. Prepare a new proposal.'), undo_unavailable: l('Já não é possível desfazer esta operação.', 'This operation can no longer be undone.'), not_approved: l('Não aprovada', 'Not approved'), dependency_failed: l('Dependência não concluída', 'Dependency not completed'), stale_proposal: l('A proposta mudou. Revê a versão atual.', 'The proposal changed. Review the current revision.') },
@@ -22,7 +22,7 @@ function useActionLabels() {
 function ActionTitle({ action }: { action: Action }) {
   const labels = useActionLabels()
   const value = action.after ?? action.before
-  const title = value?.title ?? value?.content?.split('\n')[0]
+  const title = value?.title ?? value?.content?.split('\n')[0] ?? (value?.food_name ? `${value.food_name} · ${value.quantity_g} g` : undefined)
   return <div className="min-w-0"><p className="text-[11px] text-muted-foreground">{labels.op[action.operation]} · {labels.kind[action.kind]}</p><p className="font-medium text-sm break-words">{title || labels.kind[action.kind]}</p></div>
 }
 

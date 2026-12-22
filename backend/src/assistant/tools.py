@@ -31,6 +31,14 @@ def aware(value, zone):
 
 
 def entity(db, kind, entity_id, lock=False):
+    if kind == 'meal':
+        return db.get_meal(entity_id)
+    if kind == 'nutrition_goals':
+        return db.nutrition_goals()
+    if kind == 'fitness_profile':
+        return db.fitness_profile()
+    if kind == 'workout_template':
+        return db.workout_template(entity_id, lock=lock)
     table, cols, _ = ENTITIES[kind]
     return db.fetch_one(f'SELECT {getattr(db, cols)} FROM {table} WHERE id = %s' + (' FOR UPDATE' if lock else ''), [entity_id])
 
@@ -38,7 +46,11 @@ def entity(db, kind, entity_id, lock=False):
 def writable(kind, row):
     if row is None:
         return None
-    return {key: row.get(key) for key in FIELD_MODELS[kind].model_fields}
+    # Normalize database UUIDs, Decimal values and datetimes to the same
+    # canonical JSON representation used when the approval was prepared.
+    return FIELD_MODELS[kind].model_validate(
+        {key: row.get(key) for key in FIELD_MODELS[kind].model_fields}
+    ).model_dump(mode='json', exclude_unset=False)
 
 
 def search_workspace(db, args: ReadInput, zone):
@@ -122,10 +134,33 @@ def productivity(db, args: Period, zone, lang: str):
     return Metrics(completed=totals['completed'], pending=totals['pending'], unknown_completion_date=totals['unknown'], completed_in_period=sum(counts.values()), start=start, end=end, daily=daily)
 
 
-def prepare_fields(action: ActionInput, before: dict | None, zone):
+def prepare_fields(db, action: ActionInput, before: dict | None, zone):
     if action.operation == 'delete':
         return None
-    fields = dict(DEFAULT_FIELDS[action.kind] if before is None else writable(action.kind, before))
+    if action.kind == 'meal':
+        from src.fitness import scale_nutrients
+        fields = {} if before is None else writable('meal', before)
+        fields.update(action.fields)
+        if not fields.get('food_id') or not fields.get('quantity_g') or not fields.get('meal_type'):
+            raise ValueError('Meal requires a verified food, quantity and type')
+        food = db.get_fitness_food(str(fields['food_id']))
+        if food is None:
+            raise ValueError('Verified food no longer exists')
+        eaten_at = fields.get('eaten_at')
+        if eaten_at is None:
+            eaten_at = datetime.now(zone)
+        eaten_at = aware(eaten_at, zone)
+        nutrients = {key: float(food[key]) for key in ('calories', 'protein_g', 'carbs_g', 'fat_g')}
+        return {'food_id': str(food['id']), 'food_name': food['name'], 'source': food['source'],
+                'source_id': food['source_id'], 'quantity_g': fields['quantity_g'],
+                'meal_type': fields['meal_type'], 'eaten_at': eaten_at.isoformat(),
+                **scale_nutrients(nutrients, fields['quantity_g'])}
+    if action.kind in ('nutrition_goals', 'fitness_profile'):
+        fields = writable(action.kind, before)
+    elif action.kind == 'workout_template':
+        fields = {} if before is None else writable(action.kind, before)
+    else:
+        fields = dict(DEFAULT_FIELDS[action.kind] if before is None else writable(action.kind, before))
     if action.operation == 'append':
         fields['content'] = fields['content'].rstrip() + '\n\n' + action.fields['content']
     else:
@@ -136,6 +171,14 @@ def prepare_fields(action: ActionInput, before: dict | None, zone):
             _, separator, body = fields['content'].partition('\n')
             fields['content'] = title + separator + body
     fields = FIELD_MODELS[action.kind].model_validate(fields).model_dump(mode='json', exclude_unset=True)
+    if action.kind == 'workout_template':
+        if not (fields.get('title') or '').strip() or not fields.get('exercise_ids'):
+            raise ValueError('Workout template requires a title and exercises')
+        available = {str(item['id']) for item in db.list_exercises()}
+        if any(str(item) not in available for item in fields['exercise_ids']) or len(set(fields['exercise_ids'])) != len(fields['exercise_ids']):
+            raise ValueError('Workout template contains unavailable or duplicate exercise IDs')
+        exercise_names = {str(item['id']): item['name'] for item in db.list_exercises()}
+        fields['exercise_names'] = [exercise_names[str(item)] for item in fields['exercise_ids']]
     if action.kind in ('task', 'event') and not (fields.get('title') or '').strip():
         raise ValueError('A title is required')
     if action.kind == 'event':
@@ -151,18 +194,42 @@ def prepare_fields(action: ActionInput, before: dict | None, zone):
 def apply(db, kind, entity_id, before, after):
     """Only called by the approval executor inside its locked transaction."""
     if after is None:
+        if kind == 'workout_template':
+            db.delete_workout_template(entity_id)
+            return None
         getattr(db, f'delete_{kind}')(entity_id)
         return None
     if before is None:
         if entity_id:  # Undo a deletion, preserving original identity and creation time.
+            if kind == 'workout_template':
+                return db.restore_workout_template(entity_id, after)
+            if kind == 'meal':
+                fields = dict(after)
+                fields['eaten_at'] = datetime.fromisoformat(fields['eaten_at'])
+                return db.restore_meal(entity_id, fields)
             table, cols, _ = ENTITIES[kind]
             fields = {**after, 'id': entity_id, 'user_id': db.user_id}
             keys = list(fields)
             return db.fetch_one(f'INSERT INTO {table} ({", ".join(keys)}) VALUES ({", ".join(["%s"] * len(keys))}) RETURNING {getattr(db, cols)}', list(fields.values()))
         if kind == 'event':
             return db.create_event(after)
+        if kind == 'meal':
+            fields = dict(after)
+            fields['eaten_at'] = datetime.fromisoformat(fields['eaten_at'])
+            return db.create_meal(fields)
+        if kind == 'workout_template':
+            return db.save_workout_template(after['title'], after['exercise_ids'])
         return getattr(db, f'create_{kind}')(**after)
     fields = writable(kind, after)
     if kind == 'note':
         return db.update_note(entity_id, **fields)
+    if kind == 'meal':
+        fields['eaten_at'] = datetime.fromisoformat(fields['eaten_at'])
+        return db.update_meal(entity_id, fields)
+    if kind == 'nutrition_goals':
+        return db.update_nutrition_goals(fields)
+    if kind == 'fitness_profile':
+        return db.update_fitness_profile(fields)
+    if kind == 'workout_template':
+        return db.save_workout_template(fields['title'], fields['exercise_ids'], entity_id)
     return getattr(db, f'update_{kind}')(entity_id, fields)

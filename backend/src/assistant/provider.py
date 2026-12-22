@@ -4,14 +4,21 @@ import time
 
 from openai import BadRequestError, UnprocessableEntityError
 
-from .schema import AgentReply, HistoryInput, Period, ReadInput
+from .schema import AgentReply, ExerciseSearchInput, FoodSearchInput, HistoryInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput
 
-TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'conversation_history': HistoryInput, 'submit_response': AgentReply}
+TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'conversation_history': HistoryInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'submit_response': AgentReply}
 DESCRIPTIONS = {
     'search_workspace': 'Search authenticated workspace records. Use IDs from previous turns or query/paginate to disambiguate. Calendar ranges are half-open.',
     'conversation_history': 'Read earlier messages in the current conversation in chronological pages for summaries and references.',
     'availability': 'Calculate free time windows and overlapping events for an explicit period (up to 31 days).',
     'productivity': 'Calculate real task totals, last completion dates and daily completions for an explicit period.',
+    'search_food': 'Search real Open Food Facts results. Only return products with verified energy and macro fields; never invent foods.',
+    'get_daily_nutrition': 'Read exact logged meal snapshots and deterministic daily totals for a date in the authenticated user account.',
+    'get_nutrition_history': 'Read actual logged meal totals by day for a bounded date range of up to 90 days. Never infer unlogged intake.',
+    'get_fitness_profile': 'Read the authenticated user fitness preferences only when relevant to the request. This profile contains sensitive personal information; do not reveal it in unrelated replies.',
+    'search_exercises': 'Search the user-visible exercise catalogue. Use returned IDs only; do not invent exercises or identifiers.',
+    'get_workout_history': 'Read completed workout sessions and recorded sets, optionally filtered by an exercise name.',
+    'get_workout_templates': 'List the authenticated user workout templates and verified exercise IDs for follow-up edits or starting a workout.',
     'submit_response': 'Return the final answer and proposed actions. This tool never executes changes.',
 }
 
@@ -36,10 +43,13 @@ TOOLS = [{'type': 'function', 'function': {'name': name, 'description': DESCRIPT
 
 
 class ProviderAdapter:
-    def __init__(self, model, deadline):
+    def __init__(self, model, deadline, tool_names=None):
         self.model = model
         self.deadline = deadline
         self.mode = 'native'
+        names = set(tool_names or TOOL_MODELS)
+        self.tool_models = {name: model for name, model in TOOL_MODELS.items() if name in names}
+        self.tools = [tool for tool in TOOLS if tool['function']['name'] in names]
 
     def _create(self, messages, **options):
         remaining = self.deadline - time.monotonic()
@@ -52,7 +62,7 @@ class ProviderAdapter:
         """Return normalized calls or final text; downgrade unsupported capabilities."""
         if self.mode == 'native':
             try:
-                message = self._create(messages, tools=TOOLS, tool_choice='auto')
+                message = self._create(messages, tools=self.tools, tool_choice='auto')
                 calls = [{'id': call.id, 'name': call.function.name, 'arguments': call.function.arguments} for call in message.tool_calls or []]
                 return calls, message.content or '', message.model_dump(exclude_none=True)
             except (BadRequestError, UnprocessableEntityError):
@@ -62,7 +72,7 @@ class ProviderAdapter:
         fallback = [{'role': 'system', 'content': (
             'Use the following JSON tool protocol. Return exactly one JSON object '
             '{"calls":[{"name":"tool_name","arguments":{...}}]} or '
-            '{"reply":{...submit_response arguments...}}. Tool schemas: ' + json.dumps(TOOLS)
+            '{"reply":{...submit_response arguments...}}. Tool schemas: ' + json.dumps(self.tools)
         )}]
         for message in messages:
             if message['role'] == 'tool':
@@ -76,7 +86,7 @@ class ProviderAdapter:
                 'type': 'object',
                 'properties': {
                     'reply': expanded_schema(AgentReply),
-                    'calls': {'type': 'array', 'maxItems': 4, 'items': {'type': 'object', 'properties': {'name': {'type': 'string', 'enum': list(TOOL_MODELS)}, 'arguments': {'type': 'object'}}, 'required': ['name', 'arguments']}},
+                    'calls': {'type': 'array', 'maxItems': 4, 'items': {'type': 'object', 'properties': {'name': {'type': 'string', 'enum': list(self.tool_models)}, 'arguments': {'type': 'object'}}, 'required': ['name', 'arguments']}},
                 },
                 'additionalProperties': False,
             }

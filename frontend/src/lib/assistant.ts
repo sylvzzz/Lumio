@@ -1,4 +1,4 @@
-export type Kind = 'note' | 'task' | 'event'
+export type Kind = 'note' | 'task' | 'event' | 'meal' | 'nutrition_goals' | 'fitness_profile' | 'workout_template'
 export type Operation = 'create' | 'update' | 'append' | 'delete' | 'undo'
 export interface EntityRef { kind: Kind; id: string }
 export interface Fields {
@@ -17,6 +17,32 @@ export interface Fields {
   created_at?: string
   updated_at?: string
   completed_at?: string | null
+  food_id?: string
+  food_name?: string
+  meal_type?: 'breakfast' | 'lunch' | 'dinner' | 'snack'
+  quantity_g?: number
+  eaten_at?: string
+  calories?: number
+  protein_g?: number
+  carbs_g?: number
+  fat_g?: number
+  source?: string
+  source_id?: string | null
+  age?: number | null
+  height_cm?: number | null
+  weight_kg?: number | null
+  objectives?: string[]
+  activity_level?: string | null
+  dietary_restrictions?: string[]
+  allergies?: string[]
+  dietary_preferences?: string[]
+  training_experience?: string | null
+  available_equipment?: string[]
+  preferred_training_days?: number[]
+  preferred_workout_minutes?: number | null
+  measurement_system?: 'metric' | 'imperial'
+  exercise_ids?: string[]
+  exercise_names?: string[]
 }
 export interface Draft {
   kind: Kind
@@ -79,7 +105,7 @@ type Obj = Record<string, unknown>
 const object = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
 const string = (v: unknown): v is string => typeof v === 'string'
 const uuid = (v: unknown): v is string => string(v) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
-const kind = (v: unknown): v is Kind => v === 'note' || v === 'task' || v === 'event'
+const kind = (v: unknown): v is Kind => ['note', 'task', 'event', 'meal', 'nutrition_goals', 'fitness_profile', 'workout_template'].includes(v as string)
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const dateTime = (v: unknown): v is string => string(v) && Number.isFinite(Date.parse(v))
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(string)
@@ -103,6 +129,10 @@ export function parseBlocks(raw: unknown): (Block | null)[] {
 const fields = (v: unknown, k: Kind): v is Fields => {
   if (!object(v)) return false
   if (k === 'note') return string(v.content) && typeof v.is_pinned === 'boolean'
+  if (k === 'meal') return string(v.food_id) && string(v.food_name) && typeof v.quantity_g === 'number' && v.quantity_g > 0 && ['breakfast', 'lunch', 'dinner', 'snack'].includes(v.meal_type as string) && dateTime(v.eaten_at) && [v.calories, v.protein_g, v.carbs_g, v.fat_g].every(x => typeof x === 'number' && Number.isFinite(x) && x >= 0) && ['manual', 'open_food_facts', 'usda_fdc'].includes(v.source as string)
+  if (k === 'nutrition_goals') return typeof v.calories === 'number' && typeof v.protein_g === 'number' && typeof v.carbs_g === 'number' && typeof v.fat_g === 'number'
+  if (k === 'fitness_profile') return (v.age == null || typeof v.age === 'number') && (v.height_cm == null || typeof v.height_cm === 'number') && (v.weight_kg == null || typeof v.weight_kg === 'number') && strings(v.objectives) && (v.activity_level == null || string(v.activity_level)) && strings(v.dietary_restrictions) && strings(v.allergies) && strings(v.dietary_preferences) && (v.training_experience == null || string(v.training_experience)) && strings(v.available_equipment) && Array.isArray(v.preferred_training_days) && v.preferred_training_days.every(x => Number.isInteger(x) && x >= 0 && x <= 6) && (v.preferred_workout_minutes == null || typeof v.preferred_workout_minutes === 'number') && (v.measurement_system === 'metric' || v.measurement_system === 'imperial')
+  if (k === 'workout_template') return string(v.title) && strings(v.exercise_ids) && strings(v.exercise_names)
   if (!string(v.title)) return false
   if (k === 'task') return typeof v.done === 'boolean' && ['low', 'normal', 'high'].includes(v.priority as string) && (v.due_date == null || dateOnly(v.due_date))
   return string(v.description) && dateTime(v.start_time) && dateTime(v.end_time) && typeof v.all_day === 'boolean' && string(v.color) && /^#[0-9a-f]{6}$/i.test(v.color)
@@ -117,5 +147,9 @@ export function parsePlan(raw: unknown): Plan {
 export function editableFields(kind: Kind, values: Fields): Fields {
   if (kind === 'note') return { content: values.content, is_pinned: values.is_pinned }
   if (kind === 'task') return { title: values.title, done: values.done, priority: values.priority, due_date: values.due_date }
-  return { title: values.title, description: values.description, start_time: values.start_time, end_time: values.end_time, all_day: values.all_day, color: values.color }
+  if (kind === 'event') return { title: values.title, description: values.description, start_time: values.start_time, end_time: values.end_time, all_day: values.all_day, color: values.color }
+  if (kind === 'meal') return { food_id: values.food_id, quantity_g: values.quantity_g, meal_type: values.meal_type, eaten_at: values.eaten_at }
+  if (kind === 'nutrition_goals') return { calories: values.calories, protein_g: values.protein_g, carbs_g: values.carbs_g, fat_g: values.fat_g }
+  if (kind === 'workout_template') return { title: values.title, exercise_ids: values.exercise_ids }
+  return { age: values.age, height_cm: values.height_cm, weight_kg: values.weight_kg, objectives: values.objectives, activity_level: values.activity_level, dietary_restrictions: values.dietary_restrictions, allergies: values.allergies, dietary_preferences: values.dietary_preferences, training_experience: values.training_experience, available_equipment: values.available_equipment, preferred_training_days: values.preferred_training_days, preferred_workout_minutes: values.preferred_workout_minutes, measurement_system: values.measurement_system }
 }

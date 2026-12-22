@@ -1,0 +1,51 @@
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from src.fitness import scale_nutrients, search_open_food_facts, search_usda_fdc
+
+
+class FitnessDomainTests(unittest.TestCase):
+    def test_scales_nutrients_deterministically(self):
+        result = scale_nutrients({"calories": 123.4, "protein_g": 8.15, "carbs_g": 10, "fat_g": 2}, 150)
+        self.assertEqual(result, {"calories": 185.1, "protein_g": 12.23, "carbs_g": 15, "fat_g": 3})
+
+    def test_food_search_filters_incomplete_and_caps_results(self):
+        products = [{"code": str(i), "product_name_pt": f"Food {i}", "nutriments": {
+            "energy-kcal_100g": 100, "proteins_100g": 3, "carbohydrates_100g": 10, "fat_100g": 2}}
+            for i in range(3)]
+        products.append({"code": "bad", "product_name": "Incomplete", "nutriments": {}})
+        payload = json.dumps({"products": products}).encode()
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return None
+            def read(self, _limit): return payload
+
+        with patch("src.fitness.urlopen", return_value=Response()) as upstream:
+            result = search_open_food_facts("arroz", limit=2)
+            search_open_food_facts("arroz", limit=2)
+        self.assertEqual([food["name"] for food in result], ["Food 0", "Food 1"])
+        self.assertEqual(upstream.call_count, 1)
+
+    def test_usda_food_values_are_mapped_and_source_attributed(self):
+        payload = json.dumps({"foods": [{"fdcId": 1234, "description": "Rice, white, cooked", "foodNutrients": [
+            {"nutrientId": 1008, "value": 130}, {"nutrientId": 1003, "value": 2.7},
+            {"nutrientId": 1005, "value": 28}, {"nutrientId": 1004, "value": 0.3},
+        ]}]}).encode()
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return None
+            def read(self, _limit): return payload
+
+        with patch.dict(os.environ, {"USDA_FDC_API_KEY": "server-test-key"}), patch("src.fitness.urlopen", return_value=Response()):
+            result = search_usda_fdc("rice")
+        self.assertEqual(result[0]["source"], "usda_fdc")
+        self.assertEqual(result[0]["source_id"], "1234")
+        self.assertEqual(result[0]["calories"], 130)
+
+
+if __name__ == "__main__":
+    unittest.main()

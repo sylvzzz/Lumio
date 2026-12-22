@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Settings as SettingsIcon, User, Moon, Sun, Monitor, Globe, Key, Palette, Lock } from 'lucide-react'
 import { useUser, useT } from '@/hooks/useUser'
@@ -6,6 +7,7 @@ import { texts, type Lang } from '@/i18n'
 import { toast } from 'sonner'
 import { api, PasswordError } from '@/lib/api'
 import { PasswordStrength, MIN_ACCEPTED_SCORE } from '@/components/PasswordStrength'
+import { useLabel } from '@/components/assistant/labels'
 
 const ages = Array.from({ length: 83 }, (_, i) => i + 13)
 
@@ -239,6 +241,8 @@ export function Settings() {
           </div>
         </motion.div>
 
+        <FitnessPreferences />
+
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -444,4 +448,57 @@ export function Settings() {
       </div>
     </div>
   )
+}
+
+function FitnessPreferences() {
+  const l = useLabel()
+  const queryClient = useQueryClient()
+  const profile = useQuery({ queryKey: ['fitness-profile'], queryFn: api.fitness.profile })
+  const [height, setHeight] = useState('')
+  const [weight, setWeight] = useState('')
+  const [objectives, setObjectives] = useState('')
+  const [activity, setActivity] = useState('')
+  const [restrictions, setRestrictions] = useState('')
+  const [allergies, setAllergies] = useState('')
+  const [preferences, setPreferences] = useState('')
+  const [experience, setExperience] = useState('')
+  const [equipment, setEquipment] = useState('')
+  const [days, setDays] = useState<number[]>([])
+  const [duration, setDuration] = useState('')
+  const [units, setUnits] = useState<'metric' | 'imperial'>('metric')
+  useEffect(() => {
+    const data = profile.data
+    if (!data) return
+    setHeight(data.height_cm == null ? '' : String(data.height_cm)); setWeight(data.weight_kg == null ? '' : String(data.weight_kg))
+    setObjectives(data.objectives.join(', ')); setActivity(data.activity_level ?? '')
+    setRestrictions(data.dietary_restrictions.join(', ')); setAllergies(data.allergies.join(', ')); setPreferences(data.dietary_preferences.join(', '))
+    setExperience(data.training_experience ?? ''); setEquipment(data.available_equipment.join(', ')); setDays(data.preferred_training_days)
+    setDuration(data.preferred_workout_minutes == null ? '' : String(data.preferred_workout_minutes)); setUnits(data.measurement_system)
+  }, [profile.data])
+  const save = useMutation({
+    mutationFn: () => api.fitness.updateProfile({
+      height_cm: height ? Number(height) : null, weight_kg: weight ? Number(weight) : null,
+      objectives: objectives.split(',').map(x => x.trim()).filter(Boolean), activity_level: activity || null,
+      dietary_restrictions: restrictions.split(',').map(x => x.trim()).filter(Boolean), allergies: allergies.split(',').map(x => x.trim()).filter(Boolean),
+      dietary_preferences: preferences.split(',').map(x => x.trim()).filter(Boolean), training_experience: experience || null,
+      available_equipment: equipment.split(',').map(x => x.trim()).filter(Boolean), preferred_training_days: days,
+      preferred_workout_minutes: duration ? Number(duration) : null, measurement_system: units,
+    }),
+    onSuccess: data => { queryClient.setQueryData(['fitness-profile'], data); queryClient.invalidateQueries({ queryKey: ['fitness'] }); toast.success(l('Preferências de fitness guardadas', 'Fitness preferences saved')) },
+    onError: () => toast.error(l('Não foi possível guardar as preferências', 'Could not save your preferences')),
+  })
+  const input = 'mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent/20'
+  const listInput = (label: string, value: string, set: (value: string) => void) => <label className="block text-xs font-medium text-muted-foreground">{label}<input className={input} value={value} onChange={event => set(event.target.value)} placeholder={l('Separar por vírgulas', 'Separate with commas')} /></label>
+  return <section className="overflow-hidden rounded-2xl border border-border/50 bg-card">
+    <div className="border-b border-border/50 p-4"><h2 className="font-medium">{l('Fitness e nutrição', 'Fitness & nutrition')}</h2><p className="mt-1 text-xs text-muted-foreground">{l('Opcional. Usado apenas quando pedes ajuda com alimentação ou treino.', 'Optional. Used only when you ask for nutrition or workout help.')}</p></div>
+    {profile.isLoading ? <div className="m-4 h-32 animate-pulse rounded-xl bg-muted/60" /> : profile.isError ? <p role="status" className="p-4 text-sm text-muted-foreground">{l('As preferências não estão disponíveis neste momento.', 'Preferences are unavailable right now.')}</p> : <form className="space-y-4 p-4" onSubmit={event => { event.preventDefault(); save.mutate() }}>
+      <div className="grid grid-cols-2 gap-3"><label className="text-xs font-medium text-muted-foreground">{l('Altura · cm', 'Height · cm')}<input className={input} type="number" min="50" max="260" step="0.1" value={height} onChange={event => setHeight(event.target.value)} /></label><label className="text-xs font-medium text-muted-foreground">{l('Peso · kg', 'Weight · kg')}<input className={input} type="number" min="20" max="500" step="0.1" value={weight} onChange={event => setWeight(event.target.value)} /></label></div>
+      {listInput(l('Objetivos', 'Objectives'), objectives, setObjectives)}
+      <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-muted-foreground">{l('Atividade diária', 'Daily activity')}<select className={input} value={activity} onChange={event => setActivity(event.target.value)}><option value="">{l('Não indicado', 'Not specified')}</option><option value="sedentary">{l('Sedentária', 'Sedentary')}</option><option value="light">{l('Leve', 'Light')}</option><option value="moderate">{l('Moderada', 'Moderate')}</option><option value="active">{l('Ativa', 'Active')}</option><option value="very_active">{l('Muito ativa', 'Very active')}</option></select></label><label className="text-xs font-medium text-muted-foreground">{l('Experiência de treino', 'Training experience')}<select className={input} value={experience} onChange={event => setExperience(event.target.value)}><option value="">{l('Não indicado', 'Not specified')}</option><option value="beginner">{l('Iniciante', 'Beginner')}</option><option value="intermediate">{l('Intermédia', 'Intermediate')}</option><option value="advanced">{l('Avançada', 'Advanced')}</option></select></label></div>
+      <div className="grid gap-3 sm:grid-cols-2">{listInput(l('Restrições alimentares', 'Dietary restrictions'), restrictions, setRestrictions)}{listInput(l('Alergias', 'Allergies'), allergies, setAllergies)}{listInput(l('Preferências alimentares', 'Dietary preferences'), preferences, setPreferences)}{listInput(l('Equipamento disponível', 'Available equipment'), equipment, setEquipment)}</div>
+      <fieldset><legend className="mb-2 text-xs font-medium text-muted-foreground">{l('Dias preferidos de treino', 'Preferred training days')}</legend><div className="flex flex-wrap gap-2">{[l('Seg', 'Mon'),l('Ter', 'Tue'),l('Qua', 'Wed'),l('Qui', 'Thu'),l('Sex', 'Fri'),l('Sáb', 'Sat'),l('Dom', 'Sun')].map((label, index) => <label key={label} className="flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs"><input type="checkbox" checked={days.includes(index)} onChange={() => setDays(current => current.includes(index) ? current.filter(day => day !== index) : [...current, index].sort())} className="accent-accent" />{label}</label>)}</div></fieldset>
+      <div className="grid grid-cols-2 gap-3"><label className="text-xs font-medium text-muted-foreground">{l('Duração do treino · min', 'Workout duration · min')}<input className={input} type="number" min="10" max="240" value={duration} onChange={event => setDuration(event.target.value)} /></label><label className="text-xs font-medium text-muted-foreground">{l('Unidades', 'Units')}<select className={input} value={units} onChange={event => setUnits(event.target.value as 'metric' | 'imperial')}><option value="metric">{l('Métrico', 'Metric')}</option><option value="imperial">{l('Imperial', 'Imperial')}</option></select></label></div>
+      <div className="flex justify-end"><button disabled={save.isPending} className="h-10 rounded-xl bg-accent px-4 text-sm font-medium text-accent-foreground disabled:opacity-50">{save.isPending ? l('A guardar…', 'Saving…') : l('Guardar preferências', 'Save preferences')}</button></div>
+    </form>}
+  </section>
 }

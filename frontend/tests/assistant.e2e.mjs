@@ -2,6 +2,7 @@
 // Install Playwright separately for this optional browser test.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
 const baseURL = process.env.LUMIO_TEST_BASE_URL
@@ -29,7 +30,7 @@ try {
   await page.getByRole('button', { name: 'Propose completion' }).click()
   await page.getByRole('button', { name: 'Confirm (1)', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Confirm (1)', exact: true }).click()
-  await page.getByText('1 of 1 operations completed.', { exact: true }).waitFor()
+  await page.getByText('1 of 1 operations completed.', { exact: true }).last().waitFor()
   assert.equal((await (await context.request.get('/api/tasks/')).json())[0].done, true)
   await page.getByRole('button', { name: 'Undo', exact: true }).last().click()
   await page.getByRole('button', { name: 'Confirm (1)', exact: true }).click()
@@ -45,7 +46,29 @@ try {
   await page.getByRole('img', { name: 'Daily completions trend' }).waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   await page.getByRole('button', { name: 'Next month' }).first().click()
+  await input.fill('Regista 100g de aveia ao almoço')
+  await input.press('Enter')
+  await page.getByRole('button', { name: 'Confirm (1)', exact: true }).waitFor({ timeout: 30000 })
+  await page.getByText('Aveia E2E', { exact: true }).last().waitFor()
+  await mkdir('/tmp/lumio-fitness-review', { recursive: true })
+  await page.screenshot({ path: '/tmp/lumio-fitness-review/assistant-meal-preview-mobile-dark.png', fullPage: true })
+  await page.getByRole('button', { name: 'Confirm (1)', exact: true }).click()
+  await page.getByText('1 of 1 operations completed.', { exact: true }).last().waitFor()
+  const nutrition = await context.request.get('/api/fitness/day/')
+  const nutritionBody = await nutrition.json()
+  const chats = await (await context.request.get('/api/chat-sessions/')).json()
+  const assistantMessage = chats.flatMap(chat => chat.messages).reverse().find(message => message.role === 'assistant' && message.structured?.components?.some(component => component.plan_id))
+  const planId = assistantMessage.structured.components.find(component => component.plan_id).plan_id
+  const completedPlan = await (await context.request.get(`/api/agent/plans/${planId}/`)).json()
+  assert.equal(completedPlan.results[0].status, 'success', JSON.stringify(completedPlan.results))
+  const savedDay = completedPlan.results[0].after.eaten_at.slice(0, 10)
+  const browserDay = await page.evaluate(() => { const day = new Date(); return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}` })
+  const diary = await (await context.request.get(`/api/fitness/day/?day=${savedDay}`)).json()
+  assert.equal(diary.meals.length, 1, JSON.stringify({ defaultDay: nutritionBody.date, browserDay, savedDay, completedPlan, diary }))
+  await page.goto('/fitness')
+  await page.getByRole('heading', { name: 'Fitness', exact: true }).waitFor()
+  await page.getByText('Aveia E2E', { exact: true }).last().waitFor()
   assert.deepEqual(errors, [])
-  console.log('Browser E2E passed: authenticated create/approve, reload, task completion, undo, chart, calendar navigation, desktop/mobile light/dark.')
+  console.log('Browser E2E passed: productivity actions, fitness food search proposal, approval, diary synchronization, responsive light/dark.')
   await context.close()
 } finally { await browser.close() }

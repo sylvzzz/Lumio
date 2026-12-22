@@ -115,6 +115,7 @@ Then fill in `backend/.env`:
 | `LLM_BASE_URL` | OpenAI-compatible endpoint (default: Groq) |
 | `LLM_MODEL` | Model name |
 | `LLM_API_KEY` | Your provider key (can also be set later in **Settings → API Key**) |
+| `USDA_FDC_API_KEY` | Optional server-side key for generic food search through USDA FoodData Central |
 | `LUMIO_TZ` | Optional. Time zone used for "today" in the assistant. Defaults to `Europe/Lisbon` |
 | `DEV` | Optional. Set to `1` to allow session cookies over plain HTTP |
 

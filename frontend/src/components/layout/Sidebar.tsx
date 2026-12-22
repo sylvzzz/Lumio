@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { useT } from '@/hooks/useUser'
 import {
   Bot, Home, Calendar, StickyNote, FileText, Inbox,
-  CheckSquare, Settings, HelpCircle, LogOut,
+  CheckSquare, Settings, HelpCircle, LogOut, Activity,
 } from 'lucide-react'
 import { api } from '@/lib/api'
 
@@ -22,6 +22,7 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
     { to: '/documents', icon: FileText, label: t.navDocuments },
     { to: '/inbox', icon: Inbox, label: t.navEmails },
     { to: '/tasks', icon: CheckSquare, label: t.navTasks },
+    { to: '/fitness', icon: Activity, label: 'Fitness' },
     { to: '/lumio', icon: Bot, label: t.navLumio },
     { to: '/faq', icon: HelpCircle, label: t.navFaq },
     { to: '/settings', icon: Settings, label: t.navSettings },

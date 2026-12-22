@@ -41,6 +41,12 @@ SQL
     -f /docker-entrypoint-initdb.d/lumio.sql
 
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/001_assistant.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/002_fitness_nutrition.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/003_fitness_food_library.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/004_food_provider_sources.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/005_workout_tracking.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/006_fitness_profile.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/007_workout_templates.sql
 
     echo "Granting privileges to app user ..."
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql \
@@ -63,8 +69,18 @@ else
     # Existing volumes also need additive migrations. Use a temporary local server.
     su postgres -c "pg_ctl -D /var/lib/postgresql/data -o '-c listen_addresses=localhost' -w start"
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/001_assistant.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/002_fitness_nutrition.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/003_fitness_food_library.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/004_food_provider_sources.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/005_workout_tracking.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/006_fitness_profile.sql
+    PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f /postgresql/migrations/007_workout_templates.sql
     PGPASSWORD="$DB_ADMIN_PASSWORD" psql -h localhost -U "$DB_ADMIN" -d "$DB_NAME" -v ON_ERROR_STOP=1 <<SQL
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_plans TO "$DB_USER";
+GRANT SELECT, INSERT, UPDATE, DELETE ON nutrition_goals, meal_entries, workout_sessions TO "$DB_USER";
+GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_foods TO "$DB_USER";
+GRANT SELECT, INSERT, UPDATE, DELETE ON exercises, workout_exercises, workout_sets TO "$DB_USER";
+GRANT SELECT, INSERT, UPDATE, DELETE ON fitness_profiles TO "$DB_USER";
 SQL
     su postgres -c "pg_ctl -D /var/lib/postgresql/data -m fast -w stop"
 fi

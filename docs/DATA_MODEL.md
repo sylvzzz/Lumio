@@ -112,3 +112,22 @@
 | content | text | |
 | sources | JSON | References to notes/docs/emails used |
 | created_at | datetime | |
+
+## Fitness & Nutrition
+
+All user-owned fitness tables have PostgreSQL row-level security policies scoped to the authenticated `app.user_id` set by the API connection. Food and exercise catalogues expose shared read-only catalogue rows and user-owned rows; users can only create, update or delete their own records.
+
+| Table | Purpose and integrity |
+|---|---|
+| `nutrition_goals` | One row per user with daily calorie and macro targets. |
+| `fitness_foods` | User-owned custom foods and favorites; source and nutrient values are retained. |
+| `meal_entries` | Diary records with quantity and a per-entry nutrient snapshot, so provider changes do not rewrite history. Indexed by owner and eaten time. |
+| `workout_sessions` | Workout history and active session timestamps. Legacy history writes are completed sessions; active sessions have no `ended_at`. |
+| `exercises` | Shared curated catalogue plus user-owned custom exercises. |
+| `workout_exercises` | Ordered exercise instances attached to an owned workout session. |
+| `workout_sets` | Per-user completed set, reps, weight in kg and timestamp. `(workout_exercise_id, set_number)` is unique, so a retried set write updates the same set. |
+| `fitness_profiles` | Optional per-user height, weight, objectives, dietary restrictions/preferences, allergies, activity, equipment, training experience, schedule preferences and unit system. Age remains in Lumio's existing `users.age` field. |
+| `workout_templates` | User-owned reusable workout title and timestamps. Assistant changes use the existing revisioned approval plans. |
+| `workout_template_exercises` | Ordered, user-owned links from a template to shared or user-owned exercise definitions; exercise IDs are foreign-key checked. |
+
+Migration files `002`–`007` add these structures. Fitness records are not included in vector search; transactional totals and progress should use indexed SQL queries.

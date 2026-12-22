@@ -22,6 +22,14 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def scripted_turn(adapter, messages):
     question = next(json.loads(m['content'])['user_request'] for m in reversed(messages) if m['role'] == 'user')
+    if any(term in question.lower() for term in ('fitness', 'aveia', 'oats')):
+        if messages[-1]['role'] == 'tool':
+            verified = json.loads(messages[-1]['content'])['foods'][0]
+            return test_turn({'text': 'Preparei a tua refeição para confirmação.', 'actions': [
+                {'kind': 'meal', 'operation': 'create', 'fields': {'food_id': verified['id'], 'quantity_g': 100, 'meal_type': 'lunch'}},
+            ]})
+        call = {'id': 'food-search', 'name': 'search_food', 'arguments': json.dumps({'query': 'aveia'})}
+        return [call], '', {'tool_calls': [{'id': call['id'], 'type': 'function', 'function': {'name': call['name'], 'arguments': call['arguments']}}]}
     if 'productivity' in question:
         if messages[-1]['role'] == 'tool':
             return test_turn({'text': 'Your current task totals.', 'components': [{'type': 'line_chart', 'title': 'Productivity trend'}, {'type': 'pie_chart', 'title': 'Task distribution'}]})
@@ -60,7 +68,9 @@ class BrowserTests(unittest.TestCase):
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
             server = uvicorn.Server(uvicorn.Config(app, log_level='warning', lifespan='off'))
-            with patch.object(api, 'model_for', return_value=None), patch.object(api, '_interpret_request', return_value=(True, '')), patch.object(api, '_rag', side_effect=RuntimeError('test retrieval unavailable')), patch.object(api, '_rebuild_index'), patch.object(ProviderAdapter, 'turn', scripted_turn):
+            import agent
+            sample_food = {'id': '1234567890123', 'source_id': '1234567890123', 'source': 'open_food_facts', 'name': 'Aveia E2E', 'serving_size': 'Per 100 g', 'calories': 380, 'protein_g': 13, 'carbs_g': 68, 'fat_g': 7}
+            with patch.object(api, 'model_for', return_value=None), patch.object(api, '_interpret_request', return_value=(True, '')), patch.object(api, '_rag', side_effect=RuntimeError('test retrieval unavailable')), patch.object(api, '_rebuild_index'), patch.object(agent, 'search_food_providers', return_value=([sample_food], 'Test provider fixture')), patch.object(ProviderAdapter, 'turn', scripted_turn):
                 thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
                 thread.start()
                 try:
@@ -69,6 +79,7 @@ class BrowserTests(unittest.TestCase):
                         time.sleep(0.05)
                     self.assertTrue(server.started)
                     subprocess.run(['node', ROOT / 'frontend/tests/assistant.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=100)
+                    subprocess.run(['node', ROOT / 'frontend/tests/fitness.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=100)
                 finally:
                     server.should_exit = True
                     thread.join(timeout=10)

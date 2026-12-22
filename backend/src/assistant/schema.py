@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Kind = Literal['note', 'task', 'event']
+Kind = Literal['note', 'task', 'event', 'meal', 'nutrition_goals', 'fitness_profile', 'workout_template']
 Text = Annotated[str, Field(max_length=20000)]
 Title = Annotated[str, Field(min_length=1, max_length=500)]
 
@@ -40,11 +40,55 @@ class EventFields(Contract):
     color: Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')] | None = None
 
 
-FIELD_MODELS = {'note': NoteFields, 'task': TaskFields, 'event': EventFields}
+class MealFields(Contract):
+    food_id: UUID | None = None
+    quantity_g: float | None = Field(default=None, gt=0, le=20000)
+    meal_type: Literal['breakfast', 'lunch', 'dinner', 'snack'] | None = None
+    eaten_at: datetime | None = None
+    food_name: str | None = Field(default=None, min_length=1, max_length=200)
+    calories: float | None = Field(default=None, ge=0)
+    protein_g: float | None = Field(default=None, ge=0)
+    carbs_g: float | None = Field(default=None, ge=0)
+    fat_g: float | None = Field(default=None, ge=0)
+    source: Literal['manual', 'open_food_facts', 'usda_fdc'] | None = None
+    source_id: str | None = Field(default=None, max_length=80)
+
+
+class NutritionGoalsFields(Contract):
+    calories: int | None = Field(default=None, ge=500, le=10000)
+    protein_g: float | None = Field(default=None, ge=0, le=1000)
+    carbs_g: float | None = Field(default=None, ge=0, le=2000)
+    fat_g: float | None = Field(default=None, ge=0, le=1000)
+
+
+class FitnessProfileFields(Contract):
+    age: int | None = Field(default=None, ge=13, le=110)
+    height_cm: float | None = Field(default=None, ge=50, le=260)
+    weight_kg: float | None = Field(default=None, ge=20, le=500)
+    objectives: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, max_length=12)
+    activity_level: Literal['sedentary','light','moderate','active','very_active'] | None = None
+    dietary_restrictions: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, max_length=20)
+    allergies: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, max_length=20)
+    dietary_preferences: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, max_length=20)
+    training_experience: Literal['beginner','intermediate','advanced'] | None = None
+    available_equipment: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(default=None, max_length=30)
+    preferred_training_days: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(default=None, max_length=7)
+    preferred_workout_minutes: int | None = Field(default=None, ge=10, le=240)
+    measurement_system: Literal['metric','imperial'] | None = None
+
+
+class WorkoutTemplateFields(Contract):
+    title: Title | None = None
+    exercise_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=30)
+    exercise_names: list[str] = Field(default_factory=list, max_length=30)
+
+
+FIELD_MODELS = {'note': NoteFields, 'task': TaskFields, 'event': EventFields, 'meal': MealFields, 'nutrition_goals': NutritionGoalsFields, 'fitness_profile': FitnessProfileFields, 'workout_template': WorkoutTemplateFields}
 DEFAULT_FIELDS = {
     'note': {'content': '', 'is_pinned': False},
     'task': {'title': '', 'done': False, 'priority': 'normal', 'due_date': None},
     'event': {'title': '', 'description': '', 'all_day': False, 'color': '#0071e3'},
+    'meal': {}, 'nutrition_goals': {}, 'fitness_profile': {}, 'workout_template': {},
 }
 
 
@@ -65,7 +109,22 @@ class ActionInput(Contract):
             raise ValueError('Append requires note content')
         model = (NoteInputFields if self.kind == 'note' else FIELD_MODELS[self.kind]).model_validate(self.fields)
         self.fields = model.model_dump(mode='json', exclude_unset=True)
-        if any(value is None and key != 'due_date' for key, value in self.fields.items()):
+        if self.kind == 'meal' and self.operation == 'create' and not {'food_id', 'quantity_g', 'meal_type'} <= set(self.fields):
+            raise ValueError('Meal creation requires a verified food, quantity and meal type')
+        if self.kind == 'meal':
+            allowed = {'food_id', 'quantity_g', 'meal_type', 'eaten_at'}
+            if not set(self.fields) <= allowed or (self.operation == 'update' and not self.fields):
+                raise ValueError('Meal actions only accept verified food, quantity, type and date')
+        if self.kind in ('nutrition_goals', 'fitness_profile') and (self.operation != 'update' or not self.fields):
+            raise ValueError('Profile and nutrition goals require a non-empty update')
+        if self.kind == 'workout_template' and self.operation != 'delete' and not {'title', 'exercise_ids'} <= set(self.fields):
+            raise ValueError('A workout template requires a title and verified exercise IDs')
+        if self.kind == 'workout_template' and 'exercise_names' in self.fields:
+            raise ValueError('Exercise names are resolved by the server')
+        if self.kind == 'nutrition_goals' and self.operation == 'update' and not self.fields:
+            raise ValueError('Nutrition goal update cannot be empty')
+        nullable = {'due_date', 'age', 'height_cm', 'weight_kg', 'activity_level', 'training_experience', 'preferred_workout_minutes'} if self.kind == 'fitness_profile' else {'due_date'}
+        if any(value is None and key not in nullable for key, value in self.fields.items()):
             raise ValueError('Null is only supported for due_date')
         return self
 
@@ -84,6 +143,34 @@ class ReadInput(Contract):
 class HistoryInput(Contract):
     offset: int = Field(default=0, ge=0, le=10000)
     limit: int = Field(default=15, ge=1, le=25)
+
+
+class FoodSearchInput(Contract):
+    query: Annotated[str, Field(min_length=2, max_length=100)]
+
+
+class NutritionDayInput(Contract):
+    day: Date
+
+
+class NutritionHistoryInput(Contract):
+    start: Date
+    end: Date
+
+    @model_validator(mode='after')
+    def bounded_range(self):
+        if self.end < self.start or (self.end - self.start).days > 90:
+            raise ValueError('Nutrition history range must be within 90 days')
+        return self
+
+
+class ExerciseSearchInput(Contract):
+    query: Annotated[str, Field(max_length=80)] = ''
+
+
+class WorkoutHistoryInput(Contract):
+    limit: int = Field(default=10, ge=1, le=30)
+    exercise_query: Annotated[str, Field(max_length=80)] = ''
 
 
 class Period(Contract):

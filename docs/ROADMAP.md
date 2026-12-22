@@ -1,5 +1,43 @@
 # Roadmap
 
+## Fitness & Nutrition (Lumio integration)
+
+### Discovery and architecture
+
+Lumio remains the source of truth: React 19/Vite/TypeScript, Tailwind 4 and shadcn/ui, FastAPI, psycopg, PostgreSQL RLS, cookie sessions, TanStack Query, and the existing OpenAI-compatible agent. Fitness records use the existing database and authenticated `DB(user_id)` scope. Calculations stay deterministic in Python; the agent reads verified records and does not invent values.
+
+Nutrio's useful references include Open Food Facts search and attribution, serving-to-gram handling, quality checks for incomplete nutrition records, deterministic nutrient calculation, cached food references, meal diary, targets, recipes/plans, exercise catalogues and workout logs. Its separate Next.js, SQLAlchemy/Alembic, auth, schema and agent are not suitable for porting. Provider data is untrusted and may be incomplete; logged numeric snapshots preserve historical totals.
+
+### Progress checklist
+
+- [x] Inspect Lumio and Nutrio, their docs, schemas, API/tool patterns, navigation and design tokens.
+- [x] Add nutrition migrations, RLS ownership, validated API contracts and deterministic nutrient snapshots.
+- [x] Implement provider-backed food search, daily diary, targets, custom/favorite/recent foods, meal editing/deletion/repeat, and assistant read tools.
+- [x] Add optional USDA FoodData Central support alongside Open Food Facts with provider attribution and no invented fallback data.
+- [x] Add a searchable exercise catalogue, custom exercise ownership, active workout persistence, exercise selection, set logging, previous performance, retry-safe set numbers, rest timer and finish action.
+- [x] Add optional fitness preferences in Settings using Lumio's existing user age field, plus per-user RLS profile storage.
+- [x] Extend the existing approval plan engine for multi-food meal logging, meal updates/deletes, nutrition target updates and fitness preference updates. Nutrient values resolve from user-owned provider/custom food snapshots and use deterministic server calculations.
+- [x] Add context-selected assistant read tools for food search, daily and bounded nutrition history, profile preferences, exercise search and completed workout history. Fitness tools and their detailed instructions are omitted from unrelated calls.
+- [x] Add a context-selected workout-template discovery tool, validated create/update/delete proposals through the shared approval executor, persistent RLS-owned templates, and start-from-template support in Fitness.
+- [x] Add localized structured approval previews/editing for meals, targets and fitness profile updates; confirmation invalidates Fitness/profile query data.
+- [x] Lazy-load route pages and the AI panel; reduce the initial JavaScript entry bundle below the configured warning threshold.
+- [x] Verify authenticated APIs, RLS isolation, idempotent migrations, calculation validation, approved multi-food and workout-template writes, and browser journeys for food search/approval plus existing productivity writes. The browser scripts the model tool response; it does not verify a live LLM conversation.
+- [x] Review rendered Fitness against Notes and capture desktop light/dark and mobile dark screenshots under `/tmp/lumio-fitness-review`.
+- [x] Add an optional structured fitness profile/preferences surface and approved assistant updates; profile context is retrieved only for relevant requests.
+- [ ] Add progress reporting (weight, weekly nutrition and training progression).
+- [ ] Add meal plans, shopping list generation, calendar/notes workflows and richer structured chat components.
+- [ ] Extend the assistant approval plan system from workout templates to multi-week training plans, scheduled sessions and linked calendar scheduling; templates can currently be created/edited/deleted and started.
+- [ ] Add persistent meal plans and shopping list generation with source-document references; do not write planned food into the meal diary.
+- [ ] Verify real provider driven conversations end to end; current multi-meal assistant tests mock provider tool output but exercise real proposal, confirmation, persistence, authorization and calculations.
+- [x] Add persistent workout templates with RLS and approval-based assistant creation/updates/deletes; allow templates to start a persisted active workout.
+- [ ] Add scheduled sessions, exercise completion state and program-level progression.
+- [ ] Add custom serving units, provider-aware portion conversion, meal plan persistence and weekly summaries.
+- [ ] Expand automated coverage for provider failure/rate limiting, date/time-zone boundaries, mobile active workout UI, assistant approval writes, and cross-domain workflows.
+
+### Decisions and limits
+
+No new dependency/service. Open Food Facts provides Portuguese/EU packaged-food coverage. Its user-contributed catalogue can be sparse for generic staples, so optional USDA FoodData Central search adds generic foods when `USDA_FDC_API_KEY` is configured server-side. Both providers use bounded timeouts, small result limits, server-side sanity checks and source attribution. FDC requires an API key and requests attribution; its generic datasets complement local European packaged-product data. Provider failure returns an error, never fabricated data. The exercise catalogue currently ships a small, curated starter set plus user-created exercises; it is not an exhaustive external catalogue. Logged sets and meal nutrient snapshots remain stable over time. All changes are additive; Nutrio data is not migrated. Current agent writes cover meals, nutrition targets, profile preferences and workout templates through Lumio's approval plans. Persistent meal plans, shopping, progress analytics, calendar/RAG workflows, training programs and linked scheduling remain outstanding.
+
 ## Phase 1 — Foundation
 - [ ] Django project setup with DRF
 - [ ] React project with Tailwind + shadcn/ui

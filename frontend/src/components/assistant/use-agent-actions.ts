@@ -6,7 +6,7 @@ export function useAgentActions() {
   const query = useQueryClient()
   async function refresh(plan?: Plan) {
     if (plan) query.setQueryData(['agent-plan', plan.id], plan)
-    await Promise.all(['chat-sessions', 'notes', 'tasks', 'calendar-events', 'agent-plan'].map(key => query.invalidateQueries({ queryKey: [key] })))
+    await Promise.all(['chat-sessions', 'notes', 'tasks', 'calendar-events', 'agent-plan', 'fitness', 'fitness-profile'].map(key => query.invalidateQueries({ queryKey: [key] })))
   }
   async function perform(operation: () => Promise<Plan>) {
     try {

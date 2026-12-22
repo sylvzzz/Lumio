@@ -1,19 +1,10 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import './index.css'
 import { AppLayout } from '@/components/layout/AppLayout'
-import { Dashboard } from '@/pages/Dashboard'
-import { Inbox } from '@/pages/Inbox'
-import { Notes } from '@/pages/Notes'
-import { Documents } from '@/pages/Documents'
-import { Calendar } from '@/pages/Calendar'
-import { Tasks } from '@/pages/Tasks'
-import { Lumio } from '@/pages/Lumio'
-import { FAQ } from '@/pages/FAQ'
-import { Settings } from '@/pages/Settings'
-import { NotFound } from '@/pages/NotFound'
+import { Dashboard, Inbox, Notes, Documents, Calendar, Tasks, Fitness, Lumio, FAQ, Settings, NotFound } from '@/routes'
 import { useUser } from '@/hooks/useUser'
 import { UserOnboarding } from '@/components/UserOnboarding'
 import { Toaster } from '@/components/ui/sonner'
@@ -34,6 +25,7 @@ const router = createBrowserRouter([
       { path: 'documents', element: <Documents /> },
       { path: 'calendar', element: <Calendar /> },
       { path: 'tasks', element: <Tasks /> },
+      { path: 'fitness', element: <Fitness /> },
       { path: 'faq', element: <FAQ /> },
       { path: 'settings', element: <Settings /> },
     ],
@@ -55,7 +47,9 @@ function Root() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <Suspense fallback={<div className="mx-auto w-full max-w-5xl px-6 pt-8" aria-label="Loading page"><div className="h-9 w-40 animate-pulse rounded-lg bg-muted" /><div className="mt-5 h-32 animate-pulse rounded-2xl bg-muted/60" /></div>}>
+        <RouterProvider router={router} />
+      </Suspense>
       <Toaster />
     </QueryClientProvider>
   )

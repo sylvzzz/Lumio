@@ -165,6 +165,18 @@ export interface AuthUser {
   name?: string
 }
 
+export interface FoodResult { id: string; name: string; serving_size: string; calories: number; protein_g: number; carbs_g: number; fat_g: number; source?: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id?: string | null; favorite?: boolean }
+export interface MealEntry { id: string; eaten_at: string; meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'; food_name: string; quantity_g: number; calories: number; protein_g: number; carbs_g: number; fat_g: number; source: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id: string | null }
+export interface NutritionGoals { calories: number; protein_g: number; carbs_g: number; fat_g: number }
+export interface FitnessProfile { id: string; age: number | null; height_cm: number | null; weight_kg: number | null; objectives: string[]; activity_level: string | null; dietary_restrictions: string[]; allergies: string[]; dietary_preferences: string[]; training_experience: string | null; available_equipment: string[]; preferred_training_days: number[]; preferred_workout_minutes: number | null; measurement_system: 'metric' | 'imperial' }
+export interface FitnessDay { date: string; meals: MealEntry[]; totals: NutritionGoals; goals: NutritionGoals }
+export interface WorkoutSession { id: string; title: string; started_at: string; ended_at: string | null; notes: string }
+export interface ExerciseSet { id: string; set_number: number; reps: number; weight_kg: number; completed_at: string }
+export interface WorkoutExercise { id: string; exercise_id: string; name: string; muscle_group: string; equipment: string; instructions: string; position: number; sets: ExerciseSet[]; previous?: { reps: number; weight_kg: number } | null }
+export interface WorkoutDetail extends WorkoutSession { exercises: WorkoutExercise[] }
+export interface Exercise { id: string; name: string; muscle_group: string; equipment: string; instructions: string; custom: boolean }
+export interface WorkoutTemplate { id: string; title: string; exercise_ids: string[]; exercise_names: string[]; created_at: string; updated_at: string }
+
 export type LoginErrorCode =
   | 'invalid' | 'rate_limited' | 'failed'
   | 'not_allowed' | 'email_taken' | 'too_short' | 'too_long' | 'too_weak' | 'invalid_email'
@@ -316,6 +328,33 @@ export const api = {
     create: (data: { title: string }) => mutate<Task>('/tasks/', 'POST', data),
     update: (id: string, data: Partial<Pick<Task, 'title' | 'done' | 'priority' | 'due_date'>>) => mutate<Task>(`/tasks/${id}/`, 'PATCH', data),
     delete: (id: string) => mutate<void>(`/tasks/${id}/`, 'DELETE'),
+  },
+  fitness: {
+    foods: async (q: string): Promise<{ foods: FoodResult[]; attribution: string }> => fetchJSON(`/fitness/foods/?q=${encodeURIComponent(q)}`),
+    recentFoods: () => fetchJSON<FoodResult[]>('/fitness/foods/recent/'),
+    favorites: () => fetchJSON<(FoodResult & { favorite: boolean })[]>('/fitness/favorites/'),
+    saveFavorite: (food: FoodResult, source: MealEntry['source']) => mutate('/fitness/favorites/', 'POST', { name: food.name, serving_size: food.serving_size, calories: food.calories, protein_g: food.protein_g, carbs_g: food.carbs_g, fat_g: food.fat_g, source, source_id: source === 'manual' ? null : food.source_id ?? food.id }),
+    updateFavorite: (id: string, favorite: boolean) => mutate(`/fitness/favorites/${id}/`, 'PATCH', { favorite }),
+    createCustomFood: (food: Omit<FoodResult, 'id'>) => mutate<FoodResult>('/fitness/foods/custom/', 'POST', { ...food, source: 'manual', source_id: null }),
+    day: (day: string) => fetchJSON<FitnessDay>(`/fitness/day/?day=${encodeURIComponent(day)}`),
+    saveGoals: (goals: NutritionGoals) => mutate<NutritionGoals>('/fitness/goals/', 'PUT', goals),
+    profile: () => fetchJSON<FitnessProfile>('/fitness/profile/'),
+    updateProfile: (profile: Partial<Omit<FitnessProfile, 'id' | 'age'>>) => mutate<FitnessProfile>('/fitness/profile/', 'PATCH', profile),
+    addMeal: (meal: { food_name: string; quantity_g: number; meal_type: MealEntry['meal_type']; nutrients_per_100g: NutritionGoals; source: MealEntry['source']; source_id: string | null; food_id?: string }) => mutate<MealEntry>('/fitness/meals/', 'POST', meal),
+    deleteMeal: (id: string) => mutate<void>(`/fitness/meals/${id}/`, 'DELETE'),
+    updateMeal: (id: string, body: Partial<Pick<MealEntry, 'meal_type' | 'food_name' | 'quantity_g'>>) => mutate<MealEntry>(`/fitness/meals/${id}/`, 'PATCH', body),
+    repeatMeal: (id: string) => mutate<MealEntry>(`/fitness/meals/${id}/repeat/`, 'POST'),
+    workouts: () => fetchJSON<WorkoutSession[]>('/fitness/workouts/'),
+    workoutTemplates: () => fetchJSON<WorkoutTemplate[]>('/fitness/workout-templates/'),
+    startWorkoutTemplate: (id: string) => mutate<WorkoutDetail>(`/fitness/workout-templates/${id}/start/`, 'POST', {}),
+    addWorkout: (title: string, notes = '') => mutate<WorkoutSession>('/fitness/workouts/', 'POST', { title, notes }),
+    exercises: (query = '') => fetchJSON<Exercise[]>(`/fitness/exercises/?q=${encodeURIComponent(query)}`),
+    createExercise: (exercise: Omit<Exercise, 'id' | 'custom'>) => mutate<Exercise>('/fitness/exercises/', 'POST', exercise),
+    activeWorkout: () => fetchJSON<WorkoutDetail | null>('/fitness/workouts/active/'),
+    startWorkout: (title: string, exercise_ids: string[]) => mutate<WorkoutDetail>('/fitness/workouts/active/', 'POST', { title, exercise_ids }),
+    addWorkoutExercise: (sessionId: string, exerciseId: string) => mutate<WorkoutExercise>(`/fitness/workouts/${sessionId}/exercises/`, 'POST', { exercise_id: exerciseId }),
+    logSet: (exerciseId: string, set_number: number, reps: number, weight_kg: number) => mutate<ExerciseSet>(`/fitness/workout-exercises/${exerciseId}/sets/`, 'POST', { set_number, reps, weight_kg }),
+    finishWorkout: (sessionId: string) => mutate<WorkoutSession>(`/fitness/workouts/${sessionId}/finish/`, 'POST', {}),
   },
   documents: {
     list: () => fetchJSON<Document[]>('/documents/'),

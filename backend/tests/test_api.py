@@ -10,6 +10,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from src.assistant.provider import ProviderAdapter
+from src.assistant.schema import AgentReply
+from src.assistant.plans import prepare
+from src.assistant.tools import timezone_for
+from src.db import DB
 
 
 def test_environment():
@@ -54,6 +58,196 @@ class ApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+
+    def test_fitness_authenticated_endpoints_and_user_isolation(self):
+        day = '2026-12-22'
+        default = self.client.get('/api/fitness/day/', params={'day': day})
+        self.assertEqual(default.status_code, 200)
+        self.assertEqual(default.json()['goals']['calories'], 2000)
+        saved = self.client.put('/api/fitness/goals/', json={
+            'calories': 2200, 'protein_g': 140, 'carbs_g': 240, 'fat_g': 70,
+        })
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()['protein_g'], 140)
+        self.assertEqual(self.client.put('/api/fitness/goals/', json={
+            'calories': 100, 'protein_g': 140, 'carbs_g': 240, 'fat_g': 70,
+        }).status_code, 422)
+        meal = self.client.post('/api/fitness/meals/', json={
+            'food_name': 'Arroz cozido', 'meal_type': 'lunch', 'quantity_g': 150,
+            'eaten_at': '2026-12-22T13:00:00+00:00', 'source': 'manual',
+            'nutrients_per_100g': {'calories': 130, 'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3},
+        })
+        self.assertEqual(meal.status_code, 200, meal.text)
+        self.assertEqual(float(meal.json()['calories']), 195)
+        summary = self.client.get('/api/fitness/day/', params={'day': day}).json()
+        self.assertEqual(summary['totals']['calories'], 195)
+        self.assertEqual(len(summary['meals']), 1)
+        self.assertEqual(self.client.post('/api/fitness/meals/', json={
+            'food_name': 'Unknown', 'meal_type': 'lunch', 'quantity_g': 100,
+            'nutrients_per_100g': {'calories': -1, 'protein_g': 1, 'carbs_g': 1, 'fat_g': 1},
+        }).status_code, 422)
+        workout = self.client.post('/api/fitness/workouts/', json={'title': 'Upper body'})
+        self.assertEqual(workout.status_code, 200)
+        self.assertIsNotNone(workout.json()['ended_at'])
+        self.assertEqual(len(self.client.get('/api/fitness/workouts/').json()), 1)
+
+        exercise = self.client.get('/api/fitness/exercises/', params={'q': 'bench'}).json()[0]
+        active = self.client.post('/api/fitness/workouts/active/', json={'title': 'Push day', 'exercise_ids': [exercise['id']]})
+        self.assertEqual(active.status_code, 200, active.text)
+        session_id = active.json()['id']
+        exercise_id = active.json()['exercises'][0]['id']
+        self.assertEqual(self.client.get('/api/fitness/workouts/active/').json()['id'], session_id)
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertIsNone(foreign.get('/api/fitness/workouts/active/').json())
+            self.assertEqual(foreign.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 8, 'weight_kg': 50}).status_code, 404)
+        logged_set = self.client.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 8, 'weight_kg': 50})
+        self.assertEqual(logged_set.status_code, 200, logged_set.text)
+        retried_set = self.client.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 9, 'weight_kg': 52.5})
+        self.assertEqual(retried_set.json()['id'], logged_set.json()['id'])
+        self.assertEqual(len(self.client.get('/api/fitness/workouts/active/').json()['exercises'][0]['sets']), 1)
+        self.assertEqual(self.client.post(f'/api/fitness/workouts/{session_id}/finish/').status_code, 200)
+        self.assertIsNone(self.client.get('/api/fitness/workouts/active/').json())
+
+        favorite = self.client.post('/api/fitness/favorites/', json={
+            'name': 'Rice', 'serving_size': 'Per 100 g', 'calories': 130,
+            'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3,
+            'source': 'open_food_facts', 'source_id': '1234567890123',
+        })
+        self.assertEqual(favorite.status_code, 200, favorite.text)
+        self.assertEqual(len(self.client.get('/api/fitness/favorites/').json()), 1)
+        custom = self.client.post('/api/fitness/foods/custom/', json={
+            'name': 'My rice', 'serving_size': 'Per 100 g', 'calories': 100,
+            'protein_g': 2, 'carbs_g': 22, 'fat_g': 0.2,
+        })
+        self.assertEqual(custom.status_code, 200, custom.text)
+        custom_meal = self.client.post('/api/fitness/meals/', json={
+            'food_name': 'Wrong client label', 'meal_type': 'dinner', 'quantity_g': 200,
+            'nutrients_per_100g': {'calories': 999, 'protein_g': 1, 'carbs_g': 1, 'fat_g': 1},
+            'source': 'manual', 'food_id': custom.json()['id'],
+        })
+        self.assertEqual(custom_meal.status_code, 200, custom_meal.text)
+        self.assertEqual(custom_meal.json()['food_name'], 'My rice')
+        self.assertEqual(custom_meal.json()['calories'], 200)
+        edited = self.client.patch(f"/api/fitness/meals/{custom_meal.json()['id']}/", json={'quantity_g': 100, 'meal_type': 'snack'})
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.json()['calories'], 100)
+        repeated = self.client.post(f"/api/fitness/meals/{custom_meal.json()['id']}/repeat/")
+        self.assertEqual(repeated.status_code, 200)
+
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get('/api/fitness/day/', params={'day': day}).json()['meals'], [])
+            self.assertEqual(foreign.get('/api/fitness/workouts/').json(), [])
+            self.assertEqual(foreign.get('/api/fitness/favorites/').json(), [])
+            self.assertEqual(foreign.delete(f"/api/fitness/meals/{meal.json()['id']}/").status_code, 200)
+        self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': day}).json()['meals']), 3)
+        self.client.delete(f"/api/fitness/meals/{custom_meal.json()['id']}/")
+        self.client.delete(f"/api/fitness/meals/{repeated.json()['id']}/")
+        self.assertEqual(self.client.delete(f"/api/fitness/meals/{meal.json()['id']}/").status_code, 200)
+        self.assertEqual(self.client.get('/api/fitness/day/', params={'day': day}).json()['meals'], [])
+
+    def test_assistant_fitness_meal_batch_uses_approval_and_verified_snapshots(self):
+        foods = []
+        for name, calories, protein in [('Cooked rice', 130, 2.7), ('Grilled chicken breast', 165, 31)]:
+            response = self.client.post('/api/fitness/foods/custom/', json={
+                'name': name, 'serving_size': 'Per 100 g', 'calories': calories,
+                'protein_g': protein, 'carbs_g': 0, 'fat_g': 2,
+            })
+            self.assertEqual(response.status_code, 200)
+            foods.append(response.json())
+        reply = {'text': 'Preparei o almoço para confirmação.', 'actions': [
+            {'kind': 'meal', 'operation': 'create', 'fields': {'food_id': foods[0]['id'], 'quantity_g': 200, 'meal_type': 'lunch', 'eaten_at': '2026-12-22T13:00:00+00:00'}},
+            {'kind': 'meal', 'operation': 'create', 'fields': {'food_id': foods[1]['id'], 'quantity_g': 150, 'meal_type': 'lunch', 'eaten_at': '2026-12-22T13:00:00+00:00'}},
+        ]}
+        uid = self.client.get('/api/me').json()['id']
+        with DB(uid) as db:
+            prepared = prepare(db, AgentReply.model_validate(reply).actions, timezone_for('Europe/Lisbon'))
+        self.assertEqual(len(prepared), 2)
+        with patch.object(self.api, '_interpret_request', return_value=(True, '')), patch.object(self.api, '_rag', side_effect=RuntimeError('test retrieval unavailable')), patch.object(ProviderAdapter, 'turn', return_value=test_turn(reply)):
+            response = self.client.post('/api/chat-messages/stream/', json={'session': self.chat, 'content': 'Regista este almoço', 'timezone': 'Europe/Lisbon'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('event: done', response.text, response.text)
+        event = next(block for block in response.text.split('\n\n') if block.startswith('event: done'))
+        message = json.loads(event.split('data: ', 1)[1])['ai_response']
+        plan_id = message['structured']['components'][0]['plan_id']
+        self.assertEqual(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals'], [])
+        plan = self.client.get(f'/api/agent/plans/{plan_id}/').json()
+        self.assertEqual(len(plan['actions']), 2)
+        self.assertAlmostEqual(plan['actions'][0]['after']['calories'], 260)
+        self.assertAlmostEqual(plan['actions'][1]['after']['calories'], 247.5)
+        decision = {'revision': plan['revision'], 'decision': 'confirm', 'approved': [action['id'] for action in plan['actions']]}
+        confirmed = self.client.post(f'/api/agent/plans/{plan_id}/decision/', json=decision)
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual([result['status'] for result in confirmed.json()['results']], ['success', 'success'])
+        self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']), 2)
+        self.assertEqual(self.client.post(f'/api/agent/plans/{plan_id}/decision/', json=decision).json()['results'], confirmed.json()['results'])
+        meals = self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']
+        expected_calories = float(meals[0]['calories']) * 300 / float(meals[0]['quantity_g'])
+        edited_plan = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'meal', 'operation': 'update', 'entity_id': meals[0]['id'], 'fields': {'quantity_g': 300}}}).json()
+        edited_result = self.client.post(f"/api/agent/plans/{edited_plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [edited_plan['actions'][0]['id']]})
+        self.assertAlmostEqual(edited_result.json()['results'][0]['after']['calories'], expected_calories)
+        deleted_plan = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'meal', 'operation': 'delete', 'entity_id': meals[1]['id'], 'fields': {}}}).json()
+        deleted_result = self.client.post(f"/api/agent/plans/{deleted_plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [deleted_plan['actions'][0]['id']]})
+        self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']), 1)
+        undo_plan = self.client.post(f"/api/agent/plans/{deleted_plan['id']}/undo/", json={'request_id': str(uuid4()), 'action_id': deleted_plan['actions'][0]['id']})
+        self.assertEqual(undo_plan.status_code, 200, undo_plan.text)
+        undo = undo_plan.json()
+        restored = self.client.post(f"/api/agent/plans/{undo['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [undo['actions'][0]['id']]})
+        self.assertEqual(restored.json()['results'][0]['status'], 'success')
+        self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']), 2)
+        goals = self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['goals']
+        goal_plan = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'nutrition_goals', 'operation': 'update', 'entity_id': goals['id'], 'fields': {'protein_g': 150}}}).json()
+        goal_result = self.client.post(f"/api/agent/plans/{goal_plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [goal_plan['actions'][0]['id']]})
+        self.assertEqual(goal_result.json()['results'][0]['status'], 'success')
+        self.assertEqual(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['goals']['protein_g'], 150)
+
+    def test_assistant_fitness_profile_update_is_approved_cancelled_and_isolated(self):
+        profile = self.client.get('/api/fitness/profile/')
+        self.assertEqual(profile.status_code, 200)
+        original = profile.json()
+        proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {
+            'kind': 'fitness_profile', 'operation': 'update', 'entity_id': original['id'],
+            'fields': {'objectives': ['strength'], 'available_equipment': ['dumbbells'], 'preferred_training_days': [0, 3]},
+        }})
+        self.assertEqual(proposal.status_code, 200, proposal.text)
+        plan = proposal.json()
+        self.assertEqual(self.client.get('/api/fitness/profile/').json()['objectives'], [])
+        self.client.post(f"/api/agent/plans/{plan['id']}/decision/", json={'revision': 1, 'decision': 'cancel', 'approved': []})
+        self.assertEqual(self.client.get('/api/fitness/profile/').json()['objectives'], [])
+        approved = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {
+            'kind': 'fitness_profile', 'operation': 'update', 'entity_id': original['id'], 'fields': {'objectives': ['strength']},
+        }})
+        plan = approved.json()
+        result = self.client.post(f"/api/agent/plans/{plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [plan['actions'][0]['id']]})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.client.get('/api/fitness/profile/').json()['objectives'], ['strength'])
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get('/api/fitness/profile/').json()['objectives'], [])
+
+    def test_assistant_workout_template_approval_start_and_user_isolation(self):
+        exercises = self.client.get('/api/fitness/exercises/').json()
+        self.assertGreaterEqual(len(exercises), 2)
+        action = {'kind': 'workout_template', 'operation': 'create', 'fields': {
+            'title': 'Upper body', 'exercise_ids': [exercises[0]['id'], exercises[1]['id']],
+        }}
+        proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': action})
+        self.assertEqual(proposal.status_code, 200, proposal.text)
+        plan = proposal.json()
+        self.assertEqual(plan['actions'][0]['after']['exercise_names'], [exercises[0]['name'], exercises[1]['name']])
+        self.assertEqual(self.client.get('/api/fitness/workout-templates/').json(), [])
+        confirmed = self.client.post(f"/api/agent/plans/{plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [plan['actions'][0]['id']]})
+        self.assertEqual(confirmed.json()['results'][0]['status'], 'success', confirmed.text)
+        template = self.client.get('/api/fitness/workout-templates/').json()[0]
+        self.assertEqual(template['exercise_ids'], [exercises[0]['id'], exercises[1]['id']])
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get('/api/fitness/workout-templates/').json(), [])
+            self.assertEqual(foreign.post(f"/api/fitness/workout-templates/{template['id']}/start/").status_code, 409)
+        started = self.client.post(f"/api/fitness/workout-templates/{template['id']}/start/")
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertEqual([item['exercise_id'] for item in started.json()['exercises']], template['exercise_ids'])
 
     def test_stream_confirm_restore_edit_cancel_and_isolation(self):
         reply = {'text': 'I created a task', 'actions': [{'kind': 'task', 'operation': 'create', 'fields': {'title': 'Prepare presentation', 'priority': 'high', 'due_date': '2026-12-25'}}]}

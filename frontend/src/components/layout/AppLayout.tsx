@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Bot, Menu, MessageCircle, X } from 'lucide-react'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { Sidebar, SidebarContent } from './Sidebar'
 import { TopHeader } from './TopHeader'
-import { AIPanel } from './AIPanel'
+const AIPanel = lazy(() => import('./AIPanel').then(m => ({ default: m.AIPanel })))
 import { useAIPanelStore } from '@/store/ai-panel'
 import { useT } from '@/hooks/useUser'
 
@@ -124,7 +124,7 @@ function MobileChat({ open, onClose }: { open: boolean; onClose: () => void }) {
           className="fixed inset-x-0 sm:left-auto sm:w-[420px] sm:max-w-full sm:border-l sm:border-border/50 sm:shadow-xl z-50 flex flex-col bg-background/95 backdrop-blur-2xl outline-none transition-transform duration-200 data-starting-style:translate-x-full data-ending-style:translate-x-full pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
         >
           <DialogPrimitive.Title className="sr-only">{t.chatAriaLabel}</DialogPrimitive.Title>
-          <AIPanel />
+          <Suspense fallback={<div className="min-h-24 flex-1 animate-pulse bg-muted/30" />}><AIPanel /></Suspense>
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -194,7 +194,7 @@ export function AppLayout() {
                 style={{ width }}
                 className="relative h-full flex flex-col border-l border-border/50 bg-background/90 backdrop-blur-2xl shrink-0 transition-colors duration-300"
               >
-                <AIPanel />
+                <Suspense fallback={<div className="min-h-24 flex-1 animate-pulse bg-muted/30" />}><AIPanel /></Suspense>
               </motion.aside>
             )}
           </AnimatePresence>

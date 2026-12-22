@@ -43,6 +43,10 @@ class ContractTests(unittest.TestCase):
             draft('note', 'update', None, content='x')
         with self.assertRaises(ValidationError):
             StructuredMessage.model_validate({'version': 1, 'components': [{'type': 'html', 'html': '<script/>'}]})
+        with self.assertRaises(ValidationError):
+            draft('meal', 'create', food_name='invented', quantity_g=150, meal_type='lunch', calories=99)
+        with self.assertRaises(ValidationError):
+            draft('nutrition_goals', 'create', calories=2100)
 
     def test_native_and_json_provider(self):
         self.assertIn('title', TOOLS[-1]['function']['parameters']['properties']['components']['items']['properties'])
@@ -58,6 +62,11 @@ class ContractTests(unittest.TestCase):
                 calls, _, _ = adapter.turn([])
             self.assertEqual(adapter.mode, 'plain_json')
             self.assertEqual(AgentReply.model_validate_json(calls[0]['arguments']).text, 'hello')
+        contextual = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'submit_response'})
+        self.assertEqual({tool['function']['name'] for tool in contextual.tools}, {'submit_response'})
+        fitness = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'search_food', 'get_daily_nutrition', 'get_fitness_profile', 'search_exercises', 'get_workout_templates', 'submit_response'})
+        self.assertEqual({tool['function']['name'] for tool in fitness.tools}, {'search_food', 'get_daily_nutrition', 'get_fitness_profile', 'search_exercises', 'get_workout_templates', 'submit_response'})
+        self.assertNotIn('search_food', contextual.tool_models)
 
 
 @unittest.skipUnless(os.environ.get('LUMIO_TEST_DATABASE_URL'), 'Temporary PostgreSQL test database required')

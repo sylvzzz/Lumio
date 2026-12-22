@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
+const baseURL = process.env.LUMIO_TEST_BASE_URL
+const output = process.env.FITNESS_SCREENSHOT_DIR || '/tmp/lumio-fitness-review'
+await mkdir(output, { recursive: true })
+try {
+  const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 }, colorScheme: 'light', locale: 'en-US', timezoneId: 'Europe/Lisbon' })
+  const registration = await context.request.post('/api/auth/register', { data: { email: `fitness-${crypto.randomUUID()}@test.invalid`, name: 'Fitness Review', password: 'f8a.Candle-91-Bicycle!W' } })
+  assert.equal(registration.status(), 200, await registration.text())
+  await context.request.put('/api/user/', { data: { name: 'Fitness Review', language: 'en' } })
+  const auth = await context.request.get('/api/me')
+  assert.equal(auth.status(), 200, await auth.text())
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.addInitScript(() => { localStorage.setItem('language', 'en'); localStorage.setItem('theme', 'light') })
+  const pages = [
+    ['notes', '/notes', 'Notes'], ['tasks', '/tasks', 'Tasks'], ['calendar', '/calendar', 'Calendar'],
+    ['documents', '/documents', 'Documents'], ['chat', '/lumio', null],
+  ]
+  for (const [name, path, heading] of pages) {
+    await page.goto(path)
+    if (heading) await page.getByRole('heading', { name: heading, exact: true }).waitFor({ timeout: 10000 })
+    else await page.getByPlaceholder('Type your message...').waitFor({ timeout: 10000 })
+    await page.screenshot({ path: `${output}/${name}-desktop-light.png`, fullPage: true })
+  }
+
+  await page.goto('/fitness')
+  await page.getByRole('heading', { name: 'Fitness', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Create custom food' }).click()
+  await page.getByLabel('Food name').fill('Review oats')
+  await page.getByLabel('Calories · kcal').last().fill('380')
+  await page.getByLabel('Protein · g').last().fill('13')
+  await page.getByLabel('Carbs · g').last().fill('68')
+  await page.getByLabel('Fat · g').last().fill('7')
+  await page.getByRole('button', { name: 'Save food', exact: true }).click()
+  await page.getByRole('button', { name: 'Log food', exact: true }).click()
+  await page.getByText('Review oats', { exact: true }).waitFor()
+  assert.equal((await context.request.get('/api/fitness/day/')).status(), 200)
+  await page.screenshot({ path: `${output}/fitness-desktop-light.png`, fullPage: true })
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  await page.screenshot({ path: `${output}/fitness-desktop-dark.png`, fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: `${output}/fitness-mobile-dark.png`, fullPage: true })
+  await page.getByRole('tab', { name: /Workouts/ }).click()
+  await page.getByRole('heading', { name: 'Start a workout' }).waitFor()
+  await page.getByLabel('Workout name').fill('Push day review')
+  await page.getByRole('button', { name: /Barbell bench press/ }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await page.getByRole('heading', { name: 'Barbell bench press' }).waitFor()
+  await page.getByLabel('Barbell bench press reps').fill('8')
+  await page.getByLabel('Barbell bench press weight').fill('40')
+  await page.getByRole('button', { name: 'Log set' }).click()
+  await page.getByText('40 kg × 8').waitFor()
+  await page.reload()
+  await page.getByRole('tab', { name: /Workouts/ }).click()
+  await page.getByText('40 kg × 8').waitFor()
+  await page.screenshot({ path: `${output}/workout-active-mobile-dark.png`, fullPage: true })
+  assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= window.innerWidth), 'active workout overflows mobile viewport')
+  await page.getByRole('button', { name: 'Finish', exact: true }).click()
+  await page.getByText('Completed', { exact: true }).waitFor()
+
+  for (const [name, path, heading] of pages) {
+    await page.goto(path)
+    if (heading) await page.getByRole('heading', { name: heading, exact: true }).waitFor({ timeout: 10000 })
+    else await page.getByPlaceholder('Type your message...').waitFor({ timeout: 10000 })
+    assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= window.innerWidth), `${name} overflows mobile viewport`)
+  }
+  assert.deepEqual(errors, [])
+  console.log(`Fitness visual review passed; screenshots saved in ${output}`)
+  await context.close()
+} finally {
+  await browser.close()
+}

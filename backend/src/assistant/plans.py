@@ -47,7 +47,7 @@ def prepare(db, drafts: list[ActionInput], zone):
             raise PlanError('Entity not found')
         if entity_id:
             entities.add((draft.kind, entity_id))
-        after = prepare_fields(draft, before, zone)
+        after = prepare_fields(db, draft, before, zone)
         actions.append({
             'id': str(uuid4()), 'kind': draft.kind, 'operation': draft.operation,
             'entity_id': entity_id, 'before': before, 'after': after,
