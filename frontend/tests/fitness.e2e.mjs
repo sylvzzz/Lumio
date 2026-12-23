@@ -104,6 +104,8 @@ try {
   await page.screenshot({ path: `${output}/fitness-weekly-schedule-preview-conflict-desktop-light.png`, fullPage: true })
   await page.evaluate(() => document.documentElement.classList.add('dark'))
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await page.screenshot({ path: `${output}/fitness-scheduling-mobile-dark.png` })
   assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= window.innerWidth), 'schedule preview overflows mobile viewport')
   const scheduleResponsePromise = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith(`/fitness/training-plans/${savedTrainingPlan.id}/schedule/`))
