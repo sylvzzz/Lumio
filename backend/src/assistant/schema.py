@@ -245,6 +245,16 @@ class Period(Contract):
     end: datetime
 
 
+class WorkoutSlotSearchInput(Contract):
+    start_date: Date
+    end_date: Date
+    duration_minutes: int = Field(ge=10, le=240)
+    weekdays: list[int] = Field(min_length=1, max_length=7)
+    window_start: str = Field(pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
+    window_end: str = Field(pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
+    limit: int = Field(default=8, ge=1, le=24)
+
+
 class Ref(Contract):
     kind: Kind
     id: UUID

@@ -56,7 +56,8 @@ export function Calendar() {
   const { data: events, isLoading } = useCalendarEvents()
   const cal = makeTexts(locale, t)
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null)
-  const startWorkout = useMutation({ mutationFn: (id: string) => api.calendar.startWorkout(id), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['fitness'] }); toast.success(lang === 'pt' ? 'Treino iniciado' : 'Workout started'); setDetailOpen(false); navigate('/fitness?tab=workouts') }, onError: () => toast.error(lang === 'pt' ? 'Não foi possível iniciar o treino' : 'Could not start this workout') })
+  const startWorkout = useMutation({ mutationFn: (id: string) => api.calendar.startWorkout(id), onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['fitness'] }); void queryClient.invalidateQueries({ queryKey: ['calendar-events'] }); toast.success(lang === 'pt' ? 'Treino iniciado' : 'Workout started'); setDetailOpen(false); navigate('/fitness?tab=workouts') }, onError: () => toast.error(lang === 'pt' ? 'Não foi possível iniciar o treino' : 'Could not start this workout') })
+  const deleteEvent = useMutation({ mutationFn: api.calendar.delete, onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['calendar-events'] }); void queryClient.invalidateQueries({ queryKey: ['fitness', 'training-plan'] }); toast.success(lang === 'pt' ? 'Evento cancelado' : 'Event cancelled'); setDetailOpen(false); setSelectedEvent(null); if (target) setParams({}, { replace: true }) }, onError: () => toast.error(lang === 'pt' ? 'Não foi possível cancelar o evento' : 'Could not cancel this event') })
   const [detailOpen, setDetailOpen] = useState(false)
   const [params, setParams] = useSearchParams()
   const target = params.get('entity')
@@ -380,6 +381,8 @@ export function Calendar() {
         event={selectedEvent}
         open={detailOpen}
         onStartWorkout={() => selectedEvent && startWorkout.mutate(selectedEvent.id)}
+        onOpenFitness={() => { setDetailOpen(false); navigate('/fitness?tab=workouts') }}
+        onDelete={() => selectedEvent && deleteEvent.mutate(selectedEvent.id)}
         onEdit={() => { setEditingEvent(selectedEvent); setDetailOpen(false); setDialogOpen(true); if (target) setParams({}, { replace: true }) }}
         onClose={() => {
           setDetailOpen(false)

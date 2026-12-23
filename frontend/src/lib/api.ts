@@ -39,7 +39,8 @@ async function mutate<T>(url: string, method: string, body?: unknown): Promise<T
   })
   if (!res.ok) {
     const body = await res.json().catch(() => null)
-    throw new Error(typeof body?.detail === 'string' ? body.detail : `API error: ${res.status}`)
+    const detail = typeof body?.detail === 'string' ? body.detail : typeof body?.detail?.message === 'string' ? body.detail.message : null
+    throw new Error(detail ?? `API error: ${res.status}`)
   }
   if (res.status === 204) return undefined as T
   return res.json()
@@ -62,6 +63,7 @@ export interface CalendarEvent {
   all_day: boolean
   color: string
   training_session_id?: string | null
+  workout_session_id?: string | null
 }
 
 export interface CalendarEventInput {
@@ -182,8 +184,11 @@ export interface WorkoutDetail extends WorkoutSession { exercises: WorkoutExerci
 export interface Exercise { id: string; name: string; muscle_group: string; equipment: string; instructions: string; custom: boolean }
 export interface WorkoutTemplate { id: string; title: string; exercise_ids: string[]; exercise_names: string[]; created_at: string; updated_at: string }
 export interface TrainingPlanExercise { id: string; exercise_id: string; name: string; muscle_group: string; equipment: string; target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number }
-export interface TrainingPlanSession { id: string; week_number: number; weekday: number; title: string; estimated_minutes: number; calendar_event_id: string | null; scheduled_start_time: string | null; scheduled_end_time: string | null; exercises: TrainingPlanExercise[] }
+export interface TrainingPlanSession { id: string; week_number: number; weekday: number; title: string; estimated_minutes: number; calendar_event_id: string | null; scheduled_start_time: string | null; scheduled_end_time: string | null; workout_session_id: string | null; exercises: TrainingPlanExercise[] }
 export interface TrainingPlan { id: string; title: string; objective: string; starts_on: string; duration_weeks: number; sessions: TrainingPlanSession[] }
+export interface WorkoutSlot { start_time: string; end_time: string; timezone: string }
+export interface TrainingScheduleEntry { session_id: string; title?: string; start_time: string; end_time: string; duration_minutes?: number }
+export interface TrainingSchedulePreview { plan_id: string; plan_title: string; timezone: string; start_date: string; duration_weeks: number; total_sessions: number; scheduled: TrainingScheduleEntry[]; unscheduled: { session_id: string; title: string; date?: string; reason: string }[]; conflicts: { session_id: string; title: string }[] }
 
 export type LoginErrorCode =
   | 'invalid' | 'rate_limited' | 'failed'
@@ -365,6 +370,10 @@ export const api = {
     trainingPlans: () => fetchJSON<Omit<TrainingPlan, 'sessions'>[]>('/fitness/training-plans/'),
     trainingPlan: (id: string) => fetchJSON<TrainingPlan>(`/fitness/training-plans/${id}/`),
     startTrainingPlanSession: (planId: string, sessionId: string) => mutate<WorkoutDetail>(`/fitness/training-plans/${planId}/sessions/${sessionId}/start/`, 'POST', {}),
+    availableSlots: (params: { start_date: string; end_date: string; duration_minutes: number; weekdays: number[]; window_start: string; window_end: string; timezone: string; limit?: number }) => mutate<{ slots: WorkoutSlot[]; timezone: string }>('/fitness/calendar/available-slots/', 'POST', params),
+    previewTrainingSchedule: (planId: string, params: { start_date: string; duration_minutes: number; weekdays: number[]; window_start: string; window_end: string; timezone: string }) => mutate<TrainingSchedulePreview>(`/fitness/training-plans/${planId}/schedule-preview/`, 'POST', params),
+    confirmTrainingSchedule: (planId: string, timezone: string, events: TrainingScheduleEntry[]) => mutate<{ events: CalendarEvent[]; scheduled_count: number }>(`/fitness/training-plans/${planId}/schedule/`, 'POST', { timezone, events }),
+    cancelTrainingSchedule: (sessionId: string) => mutate<{ cancelled: boolean }>(`/fitness/training-sessions/${sessionId}/schedule/`, 'DELETE'),
     addWorkout: (title: string, notes = '') => mutate<WorkoutSession>('/fitness/workouts/', 'POST', { title, notes }),
     exercises: (query = '') => fetchJSON<Exercise[]>(`/fitness/exercises/?q=${encodeURIComponent(query)}`),
     createExercise: (exercise: Omit<Exercise, 'id' | 'custom'>) => mutate<Exercise>('/fitness/exercises/', 'POST', exercise),

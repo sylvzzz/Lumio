@@ -25,6 +25,7 @@ from src.assistant.config import configure, model_for
 from agent import run_agent, persist_reply
 from src.assistant.schema import Decision, Proposal, Revision, UndoInput
 from src.assistant.tools import timezone_for
+from src.calendar_slots import as_aware, discover_slots, local_datetime
 
 from src import auth
 from src.db import DB
@@ -402,6 +403,38 @@ class CalendarEventCreate(BaseModel):
     all_day: bool = False
     color: str = "#3b82f6"
     training_session_id: UUID | None = None
+
+
+class FreeWorkoutSlotsInput(BaseModel):
+    start_date: date
+    end_date: date
+    duration_minutes: int = Field(ge=10, le=240)
+    weekdays: list[int] = Field(min_length=1, max_length=7)
+    window_start: time_of_day
+    window_end: time_of_day
+    timezone: str = "Europe/Lisbon"
+    limit: int = Field(default=8, ge=1, le=24)
+
+
+class TrainingSchedulePreviewInput(BaseModel):
+    start_date: date
+    weekdays: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6], min_length=1, max_length=7)
+    duration_minutes: int = Field(default=60, ge=10, le=240)
+    window_start: time_of_day
+    window_end: time_of_day
+    timezone: str = "Europe/Lisbon"
+    limit: int = Field(default=90, ge=1, le=90)
+
+
+class TrainingScheduleEntry(BaseModel):
+    session_id: UUID
+    start_time: str
+    end_time: str
+
+
+class TrainingScheduleConfirmInput(BaseModel):
+    timezone: str = "Europe/Lisbon"
+    events: list[TrainingScheduleEntry] = Field(min_length=1, max_length=90)
 
 
 class ChatMessageReq(BaseModel):
@@ -898,7 +931,10 @@ def _to_aware(value: Any) -> datetime | None:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=_LOCAL_TZ)
+    if dt.tzinfo:
+        return dt
+    localized = local_datetime(dt.date(), dt.time(), _LOCAL_TZ)
+    return localized
 
 
 def _llm_text(engine: Model, system: str, user: str, max_tokens: int = 120) -> str:
@@ -1551,7 +1587,10 @@ def update_fitness_training_plan(plan_id: UUID, request: Request, body: Training
 def delete_fitness_training_plan(plan_id: UUID, request: Request) -> dict:
     with DB(_uid(request)) as db:
         if not db.training_plan(str(plan_id)): raise HTTPException(404, "Training plan not found")
-        db.delete_training_plan(str(plan_id))
+        try:
+            db.delete_training_plan(str(plan_id))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     return {}
 
 
@@ -1664,6 +1703,133 @@ def list_calendar_events(request: Request) -> list[dict]:
         return db.list_events()
 
 
+def _calendar_zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except Exception as exc:
+        raise HTTPException(400, "Unknown timezone") from exc
+
+
+@app.post("/fitness/calendar/available-slots/")
+def fitness_available_slots(request: Request, body: FreeWorkoutSlotsInput) -> dict:
+    zone = _calendar_zone(body.timezone)
+    with DB(_uid(request)) as db:
+        start = datetime.combine(body.start_date, time_of_day.min, zone)
+        end = datetime.combine(body.end_date + timedelta(days=1), time_of_day.min, zone)
+        events = db.calendar_events_between(start.astimezone(timezone.utc), end.astimezone(timezone.utc))
+        try:
+            slots = discover_slots(events, body.start_date, body.end_date, body.duration_minutes,
+                                   body.weekdays, body.window_start, body.window_end, zone, body.limit)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    return {"slots": slots, "timezone": zone.key}
+
+
+@app.post("/fitness/training-plans/{plan_id}/schedule-preview/")
+def preview_training_schedule(plan_id: UUID, request: Request, body: TrainingSchedulePreviewInput) -> dict:
+    zone = _calendar_zone(body.timezone)
+    with DB(_uid(request)) as db:
+        plan = db.training_plan(str(plan_id))
+        if not plan:
+            raise HTTPException(404, "Training plan not found")
+        end_date = body.start_date + timedelta(days=plan["duration_weeks"] * 7 - 1)
+        first = datetime.combine(body.start_date, time_of_day.min, zone)
+        last = datetime.combine(end_date + timedelta(days=1), time_of_day.min, zone)
+        events = db.calendar_events_between(first.astimezone(timezone.utc), last.astimezone(timezone.utc))
+        sessions = plan["sessions"]
+        if len(sessions) > body.limit:
+            raise HTTPException(400, "Schedule preview exceeds the supported session limit")
+        selected_days = sorted(set(body.weekdays))
+        if any(day < 0 or day > 6 for day in selected_days):
+            raise HTTPException(400, "Training days must be between 0 and 6")
+        scheduled: list[dict] = []
+        already_scheduled: list[dict] = []
+        unscheduled: list[dict] = []
+        conflicts: list[dict] = []
+        by_week: dict[int, list[dict]] = {}
+        for session in sessions:
+            by_week.setdefault(session["week_number"], []).append(session)
+        for week_number, week_sessions in sorted(by_week.items()):
+            week_sessions.sort(key=lambda item: (item["weekday"], item["position"], item["id"]))
+            new_sessions = [item for item in week_sessions if not item.get("calendar_event_id")]
+            for item in week_sessions:
+                if item.get("calendar_event_id"):
+                    already_scheduled.append({"session_id": item["id"], "title": item["title"], "start_time": item["scheduled_start_time"], "end_time": item["scheduled_end_time"]})
+            if len(new_sessions) > len(selected_days):
+                unscheduled.extend({"session_id": item["id"], "title": item["title"], "reason": "Not enough selected training days"} for item in new_sessions[len(selected_days):])
+                new_sessions = new_sessions[:len(selected_days)]
+            for session, weekday in zip(new_sessions, selected_days):
+                day = body.start_date + timedelta(days=(week_number - 1) * 7)
+                day += timedelta(days=(weekday - day.weekday()) % 7)
+                duration = body.duration_minutes
+                window_start_at = local_datetime(day, body.window_start, zone)
+                window_end_at = local_datetime(day, body.window_end, zone)
+                window_conflicts = [e for e in events if window_start_at and window_end_at and as_aware(e["start_time"]) < window_end_at and as_aware(e["end_time"]) > window_start_at]
+                conflicts.extend({"session_id": session["id"], "title": e["title"]} for e in window_conflicts)
+                try:
+                    slots = discover_slots(events, day, day, duration, [weekday], body.window_start, body.window_end, zone, 1)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+                if not slots:
+                    unscheduled.append({"session_id": session["id"], "title": session["title"], "date": day.isoformat(), "reason": "No available time in the selected window"})
+                    continue
+                slot = slots[0]
+                start_at = datetime.fromisoformat(slot["start_time"])
+                end_at = datetime.fromisoformat(slot["end_time"])
+                entry = {"session_id": session["id"], "title": session["title"], "start_time": slot["start_time"], "end_time": slot["end_time"], "duration_minutes": duration}
+                scheduled.append(entry)
+                events.append({"id": None, "title": session["title"], "start_time": start_at, "end_time": end_at, "all_day": False})
+    return {"plan_id": str(plan_id), "plan_title": plan["title"], "timezone": zone.key,
+            "start_date": body.start_date.isoformat(), "duration_weeks": plan["duration_weeks"],
+            "scheduled": scheduled, "already_scheduled": already_scheduled, "unscheduled": unscheduled, "conflicts": conflicts,
+            "total_sessions": len(sessions)}
+
+
+@app.post("/fitness/training-plans/{plan_id}/schedule/")
+def confirm_training_schedule(plan_id: UUID, request: Request, body: TrainingScheduleConfirmInput) -> dict:
+    _calendar_zone(body.timezone)
+    with DB(_uid(request)) as db:
+        plan = db.training_plan(str(plan_id))
+        if not plan:
+            raise HTTPException(404, "Training plan not found")
+        session_map = {str(item["id"]): item for item in plan["sessions"]}
+        if len({str(item.session_id) for item in body.events}) != len(body.events):
+            raise HTTPException(400, "Duplicate training sessions in schedule proposal")
+        prepared = []
+        for item in body.events:
+            session = session_map.get(str(item.session_id))
+            if not session:
+                raise HTTPException(404, "Training session not found in this plan")
+            if session.get("calendar_event_id"):
+                raise HTTPException(409, "A session in this proposal is already scheduled")
+            start_at, end_at = _to_aware(item.start_time), _to_aware(item.end_time)
+            if start_at is None or end_at is None or end_at <= start_at or (end_at - start_at).total_seconds() < 600 or (end_at - start_at).total_seconds() > 14400:
+                raise HTTPException(400, "Each workout needs a valid 10 to 240 minute time range")
+            prepared.append((session, start_at, end_at))
+        events = []
+        try:
+            with db.conn.transaction():
+                db.lock_workspace()
+                for session, start_at, end_at in prepared:
+                    events.append(db.create_event({"title": session["title"], "description": "Lumio · Planned workout", "start_time": start_at, "end_time": end_at, "all_day": False, "color": "#34a853", "training_session_id": str(session["id"])}))
+        except ValueError as exc:
+            raise HTTPException(409, {"message": "Calendar availability changed. Review the schedule again.", "conflict": str(exc)}) from exc
+    return {"events": events, "scheduled_count": len(events)}
+
+
+@app.delete("/fitness/training-sessions/{session_id}/schedule/")
+def cancel_training_schedule(session_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        session = db.training_session(str(session_id))
+        if not session:
+            raise HTTPException(404, "Training session not found")
+        if not session.get("calendar_event_id"):
+            return {"cancelled": False}
+        db.delete_event(str(session["calendar_event_id"]))
+    _rebuild_index(request)
+    return {"cancelled": True}
+
+
 @app.post("/calendar-events/")
 def create_calendar_event(ev: CalendarEventCreate, request: Request) -> dict:
     start = _to_aware(ev.start_time)
@@ -1717,7 +1883,10 @@ def update_calendar_event(event_id: str, ev: dict, request: Request) -> dict:
                 raise HTTPException(status_code=400, detail=f"Invalid {k}")
             fields[k] = dt
     with DB(_uid(request)) as db:
-        e = db.update_event(event_id, fields)
+        try:
+            e = db.update_event(event_id, fields)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     if e is None:
         raise HTTPException(status_code=404, detail="Event not found")
     _rebuild_index(request)

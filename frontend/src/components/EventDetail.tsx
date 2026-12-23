@@ -1,4 +1,4 @@
-import { Calendar, Clock, Dumbbell, Pencil } from 'lucide-react'
+import { Calendar, Clock, Dumbbell, Pencil, Trash2 } from 'lucide-react'
 import type { CalendarEvent } from '@/lib/api'
 import {
   Dialog,
@@ -15,9 +15,11 @@ interface EventDetailProps {
   onClose: () => void
   onEdit?: () => void
   onStartWorkout?: () => void
+  onOpenFitness?: () => void
+  onDelete?: () => void
 }
 
-export function EventDetail({ event, open, onClose, onEdit, onStartWorkout }: EventDetailProps) {
+export function EventDetail({ event, open, onClose, onEdit, onStartWorkout, onOpenFitness, onDelete }: EventDetailProps) {
   const t = useT()
   const lang = useLang()
   const locale = localeOf(lang)
@@ -69,7 +71,10 @@ export function EventDetail({ event, open, onClose, onEdit, onStartWorkout }: Ev
           )}
         </div>
         {onEdit && event && <button className="flex items-center justify-center gap-2 text-sm bg-accent text-accent-foreground rounded-xl min-h-10 mt-4" onClick={onEdit}><Pencil className="size-4" />{lang === 'pt' ? 'Editar evento' : 'Edit event'}</button>}
-        {event?.training_session_id && onStartWorkout && <button className="flex items-center justify-center gap-2 text-sm bg-foreground text-background rounded-xl min-h-10 mt-2" onClick={onStartWorkout}><Dumbbell className="size-4" />{lang === 'pt' ? 'Iniciar treino' : 'Start workout'}</button>}
+        {event?.training_session_id && event.workout_session_id ? <div role="status" className="mt-3 rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{lang === 'pt' ? 'Treino iniciado; histórico preservado.' : 'Workout started; history is preserved.'}</div> : null}
+        {event?.training_session_id && !event.workout_session_id && onStartWorkout && <button className="flex items-center justify-center gap-2 text-sm bg-foreground text-background rounded-xl min-h-10 mt-2" onClick={onStartWorkout}><Dumbbell className="size-4" />{lang === 'pt' ? 'Iniciar treino' : 'Start workout'}</button>}
+        {event?.training_session_id && onOpenFitness && <button className="flex items-center justify-center gap-2 text-sm border border-border rounded-xl min-h-10 mt-2" onClick={onOpenFitness}><Dumbbell className="size-4" />{lang === 'pt' ? 'Abrir Fitness' : 'Open Fitness'}</button>}
+        {onDelete && event && <button className="flex items-center justify-center gap-2 text-sm text-destructive rounded-xl min-h-10 mt-2" onClick={onDelete}><Trash2 className="size-4" />{lang === 'pt' ? 'Cancelar evento' : 'Cancel event'}</button>}
       </DialogContent>
     </Dialog>
   )

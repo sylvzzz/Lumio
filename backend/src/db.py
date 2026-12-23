@@ -58,7 +58,7 @@ class DB:
     _USER_COLS = "id, email, google_id, name, gender, age, language, created_at"
     _NOTE_COLS = "id, content, is_pinned, created_at, updated_at"
     _TASK_COLS = "id, title, done, priority, due_date, completed_at, created_at, updated_at"
-    _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color, training_session_id, created_at, updated_at"
+    _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color, training_session_id, workout_session_id, created_at, updated_at"
     _CHAT_COLS = "id, title, created_at, updated_at"
     _MSG_COLS = "id, role, content, sources, structured, sent_at AS created_at"
     _DOC_COLS = (
@@ -210,6 +210,9 @@ class DB:
     def list_events(self) -> list[dict]:
         return self.fetch_all(f"SELECT {self._EVENT_COLS} FROM calendar_events ORDER BY start_time")
 
+    def calendar_events_between(self, start: datetime, end: datetime) -> list[dict]:
+        return self.fetch_all(f"SELECT {self._EVENT_COLS} FROM calendar_events WHERE start_time < %s AND end_time > %s ORDER BY start_time,end_time", [end, start])
+
     def create_event(self, ev: dict) -> dict:
         self.lock_workspace()
         session_id = ev.get("training_session_id")
@@ -233,11 +236,19 @@ class DB:
     def training_session(self, session_id: str) -> dict | None:
         return self.fetch_one(
             "SELECT id,plan_id,week_number,weekday,title,estimated_minutes,position,"
-            "(SELECT id FROM calendar_events WHERE training_session_id=training_plan_sessions.id) AS calendar_event_id "
+            "(SELECT id FROM calendar_events WHERE training_session_id=training_plan_sessions.id) AS calendar_event_id,"
+            "(SELECT workout_session_id FROM calendar_events WHERE training_session_id=training_plan_sessions.id) AS workout_session_id "
             "FROM training_plan_sessions WHERE id=%s", [session_id])
 
     def update_event(self, event_id: str, fields: dict) -> dict | None:
         self.lock_workspace()
+        current = self.fetch_one("SELECT id,title,start_time,end_time,training_session_id FROM calendar_events WHERE id=%s", [event_id])
+        if current and current.get("training_session_id") and ({"start_time", "end_time", "all_day"} & fields.keys()):
+            start = fields.get("start_time", current["start_time"])
+            end = fields.get("end_time", current["end_time"])
+            conflict = self.fetch_one("SELECT title FROM calendar_events WHERE id<>%s AND start_time < %s AND end_time > %s ORDER BY start_time LIMIT 1", [event_id, end, start])
+            if conflict:
+                raise ValueError(f"Workout time conflicts with {conflict['title']}")
         return self._update("calendar_events", event_id, fields,
                             {"title", "description", "start_time", "end_time", "all_day", "color"},
                             self._EVENT_COLS)
@@ -507,7 +518,7 @@ class DB:
         plan = self.fetch_one("SELECT id,title,objective,starts_on,duration_weeks,created_at,updated_at FROM training_plans WHERE id=%s" + (" FOR UPDATE" if lock else ""), [plan_id])
         if not plan: return None
         plan["sessions"] = self.fetch_all("SELECT s.id,s.week_number,s.weekday,s.title,s.estimated_minutes,s.position,"
-            "e.id AS calendar_event_id,e.start_time AS scheduled_start_time,e.end_time AS scheduled_end_time "
+            "e.id AS calendar_event_id,e.start_time AS scheduled_start_time,e.end_time AS scheduled_end_time,e.workout_session_id "
             "FROM training_plan_sessions s LEFT JOIN calendar_events e ON e.training_session_id=s.id "
             "WHERE s.plan_id=%s ORDER BY s.week_number,s.weekday,s.position", [plan_id])
         for session in plan["sessions"]:
@@ -524,7 +535,27 @@ class DB:
             if plan_id:
                 row = self.fetch_one("UPDATE training_plans SET title=%s,objective=%s,starts_on=%s,duration_weeks=%s,updated_at=NOW() WHERE id=%s RETURNING id", [title,objective,starts_on,duration_weeks,plan_id])
                 if not row: raise ValueError("Training plan not found")
-                self.execute("DELETE FROM training_plan_sessions WHERE plan_id=%s", [plan_id])
+                existing = self.fetch_all("SELECT s.id,s.week_number,s.weekday,e.id AS calendar_event_id FROM training_plan_sessions s LEFT JOIN calendar_events e ON e.training_session_id=s.id WHERE s.plan_id=%s", [plan_id])
+                incoming_keys = {(item["week_number"], item["weekday"]) for item in sessions}
+                removed_scheduled = [item for item in existing if (item["week_number"], item["weekday"]) not in incoming_keys and item["calendar_event_id"]]
+                if removed_scheduled:
+                    raise ValueError("Cancel scheduled Calendar events before removing those program sessions")
+                incoming_ids = []
+                for session in sessions:
+                    current = next((item for item in existing if (item["week_number"], item["weekday"]) == (session["week_number"], session["weekday"])), None)
+                    if current:
+                        session_id = current["id"]
+                        self.execute("UPDATE training_plan_sessions SET title=%s,estimated_minutes=%s,position=%s WHERE id=%s", [session["title"],session["estimated_minutes"],session["position"],session_id])
+                        self.execute("DELETE FROM training_plan_exercises WHERE session_id=%s", [session_id])
+                    else:
+                        session_id = self.fetch_one("INSERT INTO training_plan_sessions(user_id,plan_id,week_number,weekday,title,estimated_minutes,position) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id", [self.user_id,row["id"],session["week_number"],session["weekday"],session["title"],session["estimated_minutes"],session["position"]])["id"]
+                    incoming_ids.append(session_id)
+                    for item in session["exercises"]:
+                        self.execute("INSERT INTO training_plan_exercises(user_id,session_id,exercise_id,target_sets,rep_min,rep_max,target_weight_kg,rest_seconds,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,session_id,item["exercise_id"],item["target_sets"],item["rep_min"],item["rep_max"],item.get("target_weight_kg"),item["rest_seconds"],item["position"]])
+                for current in existing:
+                    if current["id"] not in incoming_ids:
+                        self.execute("DELETE FROM training_plan_sessions WHERE id=%s", [current["id"]])
+                return self.training_plan(row["id"])
             else:
                 row = self.fetch_one("INSERT INTO training_plans(user_id,title,objective,starts_on,duration_weeks) VALUES(%s,%s,%s,%s,%s) RETURNING id", [self.user_id,title,objective,starts_on,duration_weeks])
             for session in sessions:
@@ -534,6 +565,9 @@ class DB:
             return self.training_plan(row["id"])
 
     def delete_training_plan(self, plan_id: str) -> None:
+        scheduled = self.fetch_one("SELECT s.id FROM training_plan_sessions s JOIN calendar_events e ON e.training_session_id=s.id WHERE s.plan_id=%s LIMIT 1", [plan_id])
+        if scheduled:
+            raise ValueError("Cancel scheduled Calendar events before deleting this program")
         self.execute("DELETE FROM training_plans WHERE id=%s", [plan_id])
 
     def restore_training_plan(self, plan_id: str, plan: dict) -> dict:
@@ -545,11 +579,19 @@ class DB:
         return self.training_plan(plan_id)
 
     def start_training_plan_session(self, plan_id: str, session_id: str) -> dict:
+        self.lock_workspace()
         plan = self.training_plan(plan_id)
         if not plan: raise ValueError("Training plan not found")
         session = next((item for item in plan["sessions"] if item["id"] == session_id), None)
         if not session: raise ValueError("Training plan session not found")
-        return self.start_active_workout(session["title"], [str(item["exercise_id"]) for item in session["exercises"]])
+        if session.get("workout_session_id"):
+            existing = self.workout_detail(str(session["workout_session_id"]))
+            if existing:
+                return existing
+        workout = self.start_active_workout(session["title"], [str(item["exercise_id"]) for item in session["exercises"]])
+        if session.get("calendar_event_id"):
+            self.execute("UPDATE calendar_events SET workout_session_id=%s WHERE id=%s AND training_session_id=%s", [workout["id"],session["calendar_event_id"],session_id])
+        return workout
 
     def calendar_workout(self, event_id: str) -> dict | None:
         return self.fetch_one("SELECT training_session_id FROM calendar_events WHERE id=%s", [event_id])

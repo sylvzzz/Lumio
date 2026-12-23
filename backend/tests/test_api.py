@@ -3,6 +3,7 @@ import importlib
 import json
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
@@ -187,6 +188,7 @@ class ApiTests(unittest.TestCase):
         meals = self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']
         expected_calories = float(meals[0]['calories']) * 300 / float(meals[0]['quantity_g'])
         edited_plan = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'meal', 'operation': 'update', 'entity_id': meals[0]['id'], 'fields': {'quantity_g': 300}}}).json()
+        self.assertIn('id', edited_plan, edited_plan)
         edited_result = self.client.post(f"/api/agent/plans/{edited_plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [edited_plan['actions'][0]['id']]})
         self.assertAlmostEqual(edited_result.json()['results'][0]['after']['calories'], expected_calories)
         deleted_plan = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'meal', 'operation': 'delete', 'entity_id': meals[1]['id'], 'fields': {}}}).json()
@@ -320,13 +322,93 @@ class ApiTests(unittest.TestCase):
         started_from_calendar = self.client.post(f'/api/calendar-events/{event_id}/start-workout/')
         self.assertEqual(started_from_calendar.status_code, 200, started_from_calendar.text)
         self.assertEqual(started_from_calendar.json()['title'], 'Upper A')
+        repeated_start = self.client.post(f'/api/calendar-events/{event_id}/start-workout/')
+        self.assertEqual(repeated_start.json()['id'], started_from_calendar.json()['id'])
         self.assertEqual(self.client.post(f"/api/fitness/workouts/{started_from_calendar.json()['id']}/finish/").status_code, 200)
+        linked_after_finish = self.client.get('/api/calendar-events/').json()
+        workout_event = next(item for item in linked_after_finish if item['id'] == event_id)
+        self.assertEqual(workout_event['workout_session_id'], started_from_calendar.json()['id'])
+        move_start = starts_at + timedelta(days=1)
+        moved = self.client.patch(f'/api/calendar-events/{event_id}/', json={'start_time': move_start.isoformat(), 'end_time': (move_start + timedelta(minutes=45)).isoformat()})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual(self.client.get(f"/api/fitness/training-plans/{program['id']}/").json()['sessions'][0]['scheduled_start_time'], move_start.isoformat())
+        edit_payload = {**payload, 'title': 'Upper lower revised'}
+        edited = self.client.put(f"/api/fitness/training-plans/{program['id']}/", json=edit_payload)
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(edited.json()['sessions'][0]['calendar_event_id'], event_id)
+        self.assertEqual(edited.json()['sessions'][0]['workout_session_id'], started_from_calendar.json()['id'])
+        conflict_move = self.client.post('/api/calendar-events/', json={'title': 'Blocking event', 'start_time': starts_at.isoformat(), 'end_time': (starts_at + timedelta(minutes=45)).isoformat()})
+        self.assertEqual(conflict_move.status_code, 200, conflict_move.text)
+        conflicting_reschedule = self.client.patch(f'/api/calendar-events/{event_id}/', json={'start_time': starts_at.isoformat(), 'end_time': (starts_at + timedelta(minutes=45)).isoformat()})
+        self.assertEqual(conflicting_reschedule.status_code, 409)
+        canceled = self.client.delete(f"/api/fitness/training-sessions/{program['sessions'][0]['id']}/schedule/")
+        self.assertEqual(canceled.status_code, 200, canceled.text)
+        preserved = self.client.get(f"/api/fitness/training-plans/{program['id']}/").json()['sessions'][0]
+        self.assertIsNone(preserved['calendar_event_id'])
+        self.assertEqual(len([row for row in self.client.get('/api/fitness/workouts/').json() if row['id'] == started_from_calendar.json()['id']]), 1)
+        self.assertFalse(any(row['id'] == event_id for row in self.client.get('/api/calendar-events/').json()))
         proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'training_plan', 'operation': 'create', 'fields': payload}})
         self.assertEqual(proposal.status_code, 200, proposal.text)
         proposed = proposal.json()
         confirmed = self.client.post(f"/api/agent/plans/{proposed['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [proposed['actions'][0]['id']]})
         self.assertEqual(confirmed.json()['results'][0]['status'], 'success', confirmed.text)
         self.assertEqual(self.client.get('/api/fitness/training-plans/').status_code, 200)
+
+    def test_calendar_slots_bulk_preview_confirmation_and_stale_conflict(self):
+        exercise = self.client.get('/api/fitness/exercises/', params={'q': 'bench'}).json()[0]
+        start = (datetime.now(ZoneInfo('Europe/Lisbon')).date() + timedelta(days=7))
+        payload = {'title': 'Four week program', 'objective': 'Strength', 'starts_on': start.isoformat(), 'duration_weeks': 2, 'sessions': [
+            {'week_number': week, 'weekday': weekday, 'title': f'Day {week}-{weekday}', 'estimated_minutes': 50, 'exercises': [
+                {'exercise_id': exercise['id'], 'target_sets': 3, 'rep_min': 6, 'rep_max': 8, 'target_weight_kg': None, 'rest_seconds': 90}]}
+            for week in (1, 2) for weekday in (0, 2)]}
+        plan = self.client.post('/api/fitness/training-plans/', json=payload).json()
+        pref = {'start_date': start.isoformat(), 'duration_minutes': 60, 'weekdays': [0, 2], 'window_start': '18:00', 'window_end': '21:00', 'timezone': 'Europe/Lisbon'}
+        slots = self.client.post('/api/fitness/calendar/available-slots/', json={**pref, 'end_date': (start + timedelta(days=6)).isoformat()})
+        self.assertEqual(slots.status_code, 200, slots.text)
+        self.assertTrue(slots.json()['slots'])
+        preview = self.client.post(f"/api/fitness/training-plans/{plan['id']}/schedule-preview/", json=pref)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(len(preview.json()['scheduled']), 4)
+        confirmed = self.client.post(f"/api/fitness/training-plans/{plan['id']}/schedule/", json={'timezone': 'Europe/Lisbon', 'events': preview.json()['scheduled']})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()['scheduled_count'], 4)
+        already_scheduled = self.client.post(f"/api/fitness/training-plans/{plan['id']}/schedule-preview/", json=pref)
+        self.assertEqual(already_scheduled.status_code, 200, already_scheduled.text)
+        self.assertEqual(len(already_scheduled.json()['already_scheduled']), 4)
+        self.assertEqual(already_scheduled.json()['scheduled'], [])
+        duplicate = self.client.post(f"/api/fitness/training-plans/{plan['id']}/schedule/", json={'timezone': 'Europe/Lisbon', 'events': preview.json()['scheduled']})
+        self.assertEqual(duplicate.status_code, 409)
+        saved = self.client.get(f"/api/fitness/training-plans/{plan['id']}/").json()
+        self.assertTrue(all(session['calendar_event_id'] for session in saved['sessions']))
+
+        one = {**payload, 'title': 'Stale proposal test', 'duration_weeks': 1, 'sessions': [payload['sessions'][0]]}
+        stale_plan = self.client.post('/api/fitness/training-plans/', json=one).json()
+        stale_preview = self.client.post(f"/api/fitness/training-plans/{stale_plan['id']}/schedule-preview/", json=pref).json()
+        proposed = stale_preview['scheduled'][0]
+        block = self.client.post('/api/calendar-events/', json={'title': 'New meeting', 'start_time': proposed['start_time'], 'end_time': proposed['end_time']})
+        self.assertEqual(block.status_code, 200, block.text)
+        stale_confirm = self.client.post(f"/api/fitness/training-plans/{stale_plan['id']}/schedule/", json={'timezone': 'Europe/Lisbon', 'events': [proposed]})
+        self.assertEqual(stale_confirm.status_code, 409, stale_confirm.text)
+        untouched = self.client.get(f"/api/fitness/training-plans/{stale_plan['id']}/").json()
+        self.assertIsNone(untouched['sessions'][0]['calendar_event_id'])
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.post(f"/api/fitness/training-plans/{plan['id']}/schedule-preview/", json=pref).status_code, 404)
+            self.assertEqual(foreign.delete(f"/api/fitness/training-sessions/{saved['sessions'][0]['id']}/schedule/").status_code, 404)
+
+        race_plan = self.client.post('/api/fitness/training-plans/', json=one).json()
+        race_preview = self.client.post(f"/api/fitness/training-plans/{race_plan['id']}/schedule-preview/", json=pref).json()
+        payload = {'timezone': 'Europe/Lisbon', 'events': race_preview['scheduled']}
+        clients = [TestClient(self.api.app), TestClient(self.api.app)]
+        for client in clients:
+            client.cookies.update(self.client.cookies)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                statuses = list(pool.map(lambda client: client.post(f"/api/fitness/training-plans/{race_plan['id']}/schedule/", json=payload).status_code, clients))
+            self.assertCountEqual(statuses, [200, 409])
+        finally:
+            for client in clients:
+                client.close()
 
     def test_assistant_fitness_profile_update_is_approved_cancelled_and_isolated(self):
         profile = self.client.get('/api/fitness/profile/')

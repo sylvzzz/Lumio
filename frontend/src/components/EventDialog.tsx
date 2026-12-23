@@ -83,12 +83,12 @@ export function EventDialog({ open, onClose, initialDate, event }: EventDialogPr
       }
       if (event) await api.calendar.update(event.id, payload)
       else await api.calendar.create(payload)
-      queryClient.invalidateQueries({ queryKey: ['calendar-events'] })
+      await queryClient.invalidateQueries({ queryKey: ['calendar-events'] })
+      await queryClient.invalidateQueries({ queryKey: ['fitness', 'training-plan'] })
       toast.success(event ? (lang === 'pt' ? 'Evento atualizado' : 'Event updated') : t.notifyCalendarAdded.replace('{title}', () => title.trim()))
       onClose()
     } catch (e) {
-      console.error(e)
-      toast.error(t.actionFailed, { description: t.tryAgain })
+      toast.error(e instanceof Error ? e.message : t.actionFailed, { description: e instanceof Error ? undefined : t.tryAgain })
     }
     setSaving(false)
   }
