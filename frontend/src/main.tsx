@@ -55,6 +55,15 @@ function Root() {
   )
 }
 
+// Restore the persisted appearance before React paints any route. Direct links
+// to Fitness, Chat, or other pages must not depend on first visiting Dashboard.
+const storedTheme = localStorage.getItem('theme')
+const systemPrefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
+document.documentElement.classList.toggle(
+  'dark',
+  storedTheme === 'dark' || ((storedTheme === null || storedTheme === 'system') && systemPrefersDark),
+)
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {window.location.pathname === '/auth-error' ? (

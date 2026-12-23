@@ -37,6 +37,7 @@ Nutrio's useful references include Open Food Facts search and attribution, servi
 - [x] Lazy-load route pages and the AI panel; reduce the initial JavaScript entry bundle below the configured warning threshold.
 - [x] Verify authenticated APIs, RLS isolation, idempotent migrations, calculation validation, approved multi-food and workout-template writes, and browser journeys for food search/approval plus existing productivity writes. The browser scripts the model tool response; it does not verify a live LLM conversation.
 - [x] Review rendered Fitness against Notes and capture desktop light/dark and mobile dark screenshots under `/tmp/lumio-fitness-review`.
+- [x] Refine Fitness into progressive Nutrition and Workout sections, move food logging into a focused dialog, improve the active-workout and schedule-preview layouts, align linked Calendar actions, and restore the saved theme before any route renders. Verify screenshots at 1440×900, 1280×800, 768×1024, 390×844 and 360×800 under `/tmp/lumio-fitness-review/design-refinement`.
 - [x] Add an optional structured fitness profile/preferences surface and approved assistant updates; profile context is retrieved only for relevant requests.
 - [ ] Add progress reporting (weight, weekly nutrition and training progression).
 - [ ] Add shopping category metadata and verify assistant workflows with a live provider.

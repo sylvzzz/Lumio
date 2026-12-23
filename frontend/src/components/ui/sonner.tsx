@@ -33,7 +33,7 @@ function Toaster() {
       theme={dark ? 'dark' : 'light'}
       position="top-right"
       offset={{
-        top: isDesktop ? 24 : 'calc(3.5rem + env(safe-area-inset-top) + 0.5rem)',
+        top: isDesktop ? 72 : 'calc(3.5rem + env(safe-area-inset-top) + 0.75rem)',
         right: isDesktop && panelOpen ? panelWidth + 16 : 16,
       }}
       gap={8}
