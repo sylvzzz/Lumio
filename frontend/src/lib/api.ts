@@ -171,11 +171,12 @@ export interface AuthUser {
 
 export interface FoodResult { id: string; name: string; serving_size: string; calories: number; protein_g: number; carbs_g: number; fat_g: number; source?: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id?: string | null; favorite?: boolean }
 export interface MealEntry { id: string; eaten_at: string; meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'; food_name: string; quantity_g: number; calories: number; protein_g: number; carbs_g: number; fat_g: number; source: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id: string | null }
-export interface NutritionGoals { calories: number; protein_g: number; carbs_g: number; fat_g: number }
+export interface NutritionValues { calories: number; protein_g: number; carbs_g: number; fat_g: number }
+export interface NutritionGoals { calories: number | null; protein_g: number | null; carbs_g: number | null; fat_g: number | null }
 export interface FitnessProfile { id: string; age: number | null; height_cm: number | null; weight_kg: number | null; objectives: string[]; activity_level: string | null; dietary_restrictions: string[]; allergies: string[]; dietary_preferences: string[]; training_experience: string | null; available_equipment: string[]; preferred_training_days: number[]; preferred_workout_minutes: number | null; measurement_system: 'metric' | 'imperial' }
-export interface FitnessDay { date: string; meals: MealEntry[]; totals: NutritionGoals; goals: NutritionGoals }
+export interface FitnessDay { date: string; meals: MealEntry[]; totals: NutritionValues; goals: NutritionGoals }
 export interface PlannedFood { id: string; food_id: string; food_name: string; source: string; source_id: string | null; quantity_g: number; calories_per_100g: number; protein_per_100g: number; carbs_per_100g: number; fat_per_100g: number; consumed: boolean }
-export interface PlannedMeal { id: string; planned_date: string; meal_type: MealEntry['meal_type']; title: string; totals: NutritionGoals; items: (PlannedFood & NutritionGoals)[] }
+export interface PlannedMeal { id: string; planned_date: string; meal_type: MealEntry['meal_type']; title: string; totals: NutritionValues; items: (PlannedFood & NutritionValues)[] }
 export interface MealPlan { id: string; title: string; start_date: string; end_date: string; source_document_id: string | null; meals: PlannedMeal[] }
 export interface ShoppingListItem { id: string; food_id: string | null; food_name: string; source: string; source_id: string | null; quantity_g: number | null; purchased: boolean; manually_added: boolean; position: number }
 export interface ShoppingList { id: string; plan_id: string | null; note_id: string | null; title: string; start_date: string; end_date: string; items: ShoppingListItem[] }
@@ -353,7 +354,7 @@ export const api = {
     updateFavorite: (id: string, favorite: boolean) => mutate(`/fitness/favorites/${id}/`, 'PATCH', { favorite }),
     createCustomFood: (food: Omit<FoodResult, 'id'>) => mutate<FoodResult>('/fitness/foods/custom/', 'POST', { ...food, source: 'manual', source_id: null }),
     day: (day: string) => fetchJSON<FitnessDay>(`/fitness/day/?day=${encodeURIComponent(day)}`),
-    saveGoals: (goals: NutritionGoals) => mutate<NutritionGoals>('/fitness/goals/', 'PUT', goals),
+    saveGoals: (goals: NutritionValues) => mutate<NutritionGoals>('/fitness/goals/', 'PUT', goals),
     profile: () => fetchJSON<FitnessProfile>('/fitness/profile/'),
     updateProfile: (profile: Partial<Omit<FitnessProfile, 'id' | 'age'>>) => mutate<FitnessProfile>('/fitness/profile/', 'PATCH', profile),
     addMeal: (meal: { food_name: string; quantity_g: number; meal_type: MealEntry['meal_type']; nutrients_per_100g: NutritionGoals; source: MealEntry['source']; source_id: string | null; food_id?: string; eaten_at?: string }) => mutate<MealEntry>('/fitness/meals/', 'POST', meal),

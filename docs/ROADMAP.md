@@ -49,6 +49,15 @@ Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist curr
 - [ ] Run the browser suite. The host has a Chromium cache but no Playwright package; npm registry/cache resolution did not complete, so it was not installed into the project.
 - [x] Use the supported backend interpreter `backend/.venv/bin/python`: full PostgreSQL/API suite passed (36 tests, two optional skips).
 - [ ] Continue remaining phases after the runtime reliability check.
+- [ ] Browser suite remains blocked by unavailable Playwright package access; no browser journey or screenshot is claimed.
+
+### Continued milestone work (2026-12-23)
+
+- [x] Removed the fabricated 2,000 kcal / 100 g protein target returned to accounts without a saved target. API now returns explicit null targets; food logging remains available and the UI presents an unset-target state. Existing target rows are preserved.
+- [x] Added regression coverage for unset targets and retained assistant partial-target edits after a user has first saved a complete target.
+- [x] Frontend TypeScript production build and lint passed after the unset-target change.
+- [x] The full PostgreSQL/API suite passed after updating the assistant partial-target fixture to explicitly save a baseline: 36 passed, 2 optional skips.
+- [ ] Phase 1 audit is documented from the current shared Lumio tokens: Geist Variable; semantic canvas/card/muted/accent/border surfaces; 6–20 px radii; apple-sm through apple-xl shadows; shared button/input/dialog components; 44 px mobile controls; reduced-motion support. Fitness still has English-only strings, a custom emerald accent, and its own narrower content width, so visual and localization work remains.
 
 ## Fitness & Nutrition (Lumio integration)
 

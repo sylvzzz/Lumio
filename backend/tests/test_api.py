@@ -66,7 +66,7 @@ class ApiTests(unittest.TestCase):
         day = datetime.now(ZoneInfo('Europe/Lisbon')).date().isoformat()
         default = self.client.get('/api/fitness/day/', params={'day': day})
         self.assertEqual(default.status_code, 200)
-        self.assertEqual(default.json()['goals']['calories'], 2000)
+        self.assertIsNone(default.json()['goals']['calories'])
         saved = self.client.put('/api/fitness/goals/', json={
             'calories': 2200, 'protein_g': 140, 'carbs_g': 240, 'fat_g': 70,
         })
@@ -200,6 +200,7 @@ class ApiTests(unittest.TestCase):
         restored = self.client.post(f"/api/agent/plans/{undo['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [undo['actions'][0]['id']]})
         self.assertEqual(restored.json()['results'][0]['status'], 'success')
         self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']), 2)
+        self.client.put('/api/fitness/goals/', json={'calories': 2100, 'protein_g': 120, 'carbs_g': 250, 'fat_g': 70})
         goals = self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['goals']
         goal_plan = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'nutrition_goals', 'operation': 'update', 'entity_id': goals['id'], 'fields': {'protein_g': 150}}}).json()
         goal_result = self.client.post(f"/api/agent/plans/{goal_plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [goal_plan['actions'][0]['id']]})

@@ -4,31 +4,30 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Apple, ChevronLeft, ChevronRight, Dumbbell, Heart, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type CalendarEvent, type Exercise, type FitnessDay, type FoodResult, type MealEntry, type NutritionGoals, type TrainingPlan, type TrainingPlanSession, type TrainingScheduleEntry, type TrainingSchedulePreview, type WorkoutDetail } from '@/lib/api'
+import { api, type CalendarEvent, type Exercise, type FitnessDay, type FoodResult, type MealEntry, type NutritionValues, type TrainingPlan, type TrainingPlanSession, type TrainingScheduleEntry, type TrainingSchedulePreview, type WorkoutDetail } from '@/lib/api'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 
 type MealType = MealEntry['meal_type']
 const mealNames: Record<MealType, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' }
-const emptyGoals: NutritionGoals = { calories: 2000, protein_g: 100, carbs_g: 250, fat_g: 67 }
 const emptyFoods: FoodResult[] = []
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const localInput = (iso: string) => { const date = new Date(iso); return `${dateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` }
 
-function MacroTrack({ label, consumed, target, tone }: { label: string; consumed: number; target: number; tone: string }) {
-  const progress = target > 0 ? Math.min(100, consumed / target * 100) : 0
+function MacroTrack({ label, consumed, target, tone }: { label: string; consumed: number; target: number | null; tone: string }) {
+  const progress = target && target > 0 ? Math.min(100, consumed / target * 100) : 0
   return <div className="space-y-2">
-    <div className="flex justify-between gap-2 text-xs"><span className="text-muted-foreground">{label}</span><span className="tabular-nums">{Math.round(consumed)} <span className="text-muted-foreground">/ {target} g</span></span></div>
+    <div className="flex justify-between gap-2 text-xs"><span className="text-muted-foreground">{label}</span><span className="tabular-nums">{Math.round(consumed)} <span className="text-muted-foreground">{target === null ? 'g' : `/ ${target} g`}</span></span></div>
     <div className="h-1.5 overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full transition-[width] duration-300 ${tone}`} style={{ width: `${progress}%` }} /></div>
   </div>
 }
 
 function DailySummary({ day, data, loading, onDayChange, onSaveGoals }: {
-  day: string; data?: FitnessDay; loading: boolean; onDayChange: (day: string) => void; onSaveGoals: (goals: NutritionGoals) => void
+  day: string; data?: FitnessDay; loading: boolean; onDayChange: (day: string) => void; onSaveGoals: (goals: NutritionValues) => void
 }) {
   const current = new Date(`${day}T12:00:00`)
   const consumed = data?.totals.calories ?? 0
-  const goals = data?.goals ?? emptyGoals
-  const ring = goals.calories ? Math.min(100, consumed / goals.calories * 100) : 0
+  const goals = data?.goals
+  const ring = goals?.calories ? Math.min(100, consumed / goals.calories * 100) : 0
   return <section aria-label="Daily nutrition summary" className="rounded-2xl border border-border/50 bg-card px-5 py-5 sm:px-6 lg:py-6">
     <div className="mb-6 flex items-center justify-between gap-3">
       <div><h2 className="text-sm font-medium">Daily nutrition</h2><p className="mt-1 text-xs text-muted-foreground">{current.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
@@ -43,10 +42,10 @@ function DailySummary({ day, data, loading, onDayChange, onSaveGoals }: {
           }}>
             <p className="text-sm font-medium">Daily targets</p>
             {([
-              ['calories', 'Calories · kcal', goals.calories, 500],
-              ['protein_g', 'Protein · g', goals.protein_g, 0],
-              ['carbs_g', 'Carbohydrates · g', goals.carbs_g, 0],
-              ['fat_g', 'Fat · g', goals.fat_g, 0],
+              ['calories', 'Calories · kcal', goals?.calories ?? '', 500],
+              ['protein_g', 'Protein · g', goals?.protein_g ?? '', 0],
+              ['carbs_g', 'Carbohydrates · g', goals?.carbs_g ?? '', 0],
+              ['fat_g', 'Fat · g', goals?.fat_g ?? '', 0],
             ] as const).map(([name, label, value, min]) => <label key={name} className="block text-xs text-muted-foreground">{label}<input required name={name} type="number" min={min} className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground" defaultValue={value} /></label>)}
             <button className="h-9 w-full rounded-lg bg-accent text-sm font-medium text-accent-foreground">Save targets</button>
           </form>
@@ -57,12 +56,12 @@ function DailySummary({ day, data, loading, onDayChange, onSaveGoals }: {
     </div>
     {loading ? <div className="grid gap-8 md:grid-cols-[1fr_1.2fr]"><div className="h-28 animate-pulse rounded-xl bg-muted/60" /><div className="h-24 animate-pulse rounded-xl bg-muted/60" /></div> : <div className="grid gap-7 md:grid-cols-[1fr_1.2fr] md:items-center">
       <div className="flex items-center gap-5">
-        <div role="img" aria-label={`${Math.round(consumed)} of ${goals.calories} calories consumed`} className="relative grid size-32 shrink-0 place-items-center rounded-full transition-[background] duration-500 motion-reduce:transition-none" style={{ background: `conic-gradient(#34a779 ${ring}%, var(--muted) 0)` }}>
+        {goals?.calories ? <><div role="img" aria-label={`${Math.round(consumed)} of ${goals.calories} calories consumed`} className="relative grid size-32 shrink-0 place-items-center rounded-full transition-[background] duration-500 motion-reduce:transition-none" style={{ background: `conic-gradient(var(--accent) ${ring}%, var(--muted) 0)` }}>
           <div className="grid size-[6.4rem] place-items-center rounded-full bg-card text-center"><div><div className="text-2xl font-semibold tracking-tight tabular-nums text-card-foreground">{Math.round(consumed)}</div><div className="text-[11px] text-muted-foreground">kcal eaten</div></div></div>
         </div>
-        <div className="min-w-0"><div className="text-3xl font-semibold tracking-tight tabular-nums text-foreground">{Math.max(0, goals.calories - Math.round(consumed))}</div><div className="text-sm text-muted-foreground">calories remaining</div><div className="mt-2 text-xs tabular-nums text-muted-foreground">of {goals.calories.toLocaleString()} kcal</div></div>
+        <div className="min-w-0"><div className="text-3xl font-semibold tracking-tight tabular-nums text-foreground">{Math.max(0, goals.calories - Math.round(consumed))}</div><div className="text-sm text-muted-foreground">calories remaining</div><div className="mt-2 text-xs tabular-nums text-muted-foreground">of {goals.calories.toLocaleString()} kcal</div></div></> : <div className="min-w-0 flex-1"><div className="text-lg font-semibold tracking-tight text-foreground">No daily targets yet</div><p className="mt-1 text-sm text-muted-foreground">You can still log food. Set targets when you’re ready.</p></div>}
       </div>
-      <div className="grid gap-4 sm:grid-cols-3"><MacroTrack label="Protein" consumed={data?.totals.protein_g ?? 0} target={goals.protein_g} tone="bg-sky-500" /><MacroTrack label="Carbs" consumed={data?.totals.carbs_g ?? 0} target={goals.carbs_g} tone="bg-amber-500" /><MacroTrack label="Fat" consumed={data?.totals.fat_g ?? 0} target={goals.fat_g} tone="bg-rose-400" /></div>
+      <div className="grid gap-4 sm:grid-cols-3"><MacroTrack label="Protein" consumed={data?.totals.protein_g ?? 0} target={goals?.protein_g ?? null} tone="bg-sky-500" /><MacroTrack label="Carbs" consumed={data?.totals.carbs_g ?? 0} target={goals?.carbs_g ?? null} tone="bg-amber-500" /><MacroTrack label="Fat" consumed={data?.totals.fat_g ?? 0} target={goals?.fat_g ?? null} tone="bg-rose-400" /></div>
     </div>}
   </section>
 }
@@ -200,7 +199,7 @@ function Workouts() {
       {trainingPlans.isError && <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-4 text-sm text-muted-foreground">Training programs could not be loaded.</p>}
       {trainingPlans.data?.length ? <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5"><h2 className="text-sm font-medium">Training programs</h2><div className="mt-2 divide-y divide-border/50">{trainingPlans.data.map(program => <TrainingProgram key={program.id} planId={program.id} title={program.title} objective={program.objective} weeks={program.duration_weeks} canStart={!active.data} onStart={sessionId => startPlanned.mutate({ planId: program.id, sessionId })} onSchedule={(session, startsAt, minutes) => schedulePlanned.mutateAsync({ planId: program.id, sessionId: session.id, title: session.title, startsAt, minutes })} onReschedule={(event, startsAt, minutes) => reschedulePlanned.mutateAsync({ event, startsAt, minutes })} onCancel={sessionId => cancelPlanned.mutateAsync(sessionId)} onPreview={params => api.fitness.previewTrainingSchedule(program.id, params)} onConfirm={(timezone, events) => api.fitness.confirmTrainingSchedule(program.id, timezone, events).then(result => { void queryClient.invalidateQueries({ queryKey: ['calendar-events'] }); void queryClient.invalidateQueries({ queryKey: ['fitness', 'training-plan', program.id] }); toast.success(`${result.scheduled_count} workouts added to Calendar`); return result })} />)}</div></section> : !trainingPlans.isError && !trainingPlans.isLoading && <p className="rounded-xl border border-dashed border-border px-4 py-6 text-sm text-muted-foreground">Training programs created with Lumio will appear here.</p>}
     </div>}
-    {section === 'history' && <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5"><h2 className="text-sm font-medium">Training history</h2>{sessions.isLoading ? <div className="mt-4 h-20 animate-pulse rounded-xl bg-muted/60" /> : sessions.isError ? <p role="status" className="py-8 text-sm text-muted-foreground">Training history could not be loaded.</p> : sessions.data?.length ? <div className="mt-2 divide-y divide-border/50">{sessions.data.map(workout => <div key={workout.id} className="flex items-center gap-3 py-3"><div className="grid size-9 place-items-center rounded-xl bg-emerald-500/10 text-emerald-600"><Dumbbell className="size-4" /></div><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{workout.title}</p><p className="text-xs text-muted-foreground">{new Date(workout.started_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p></div><span className="text-xs text-muted-foreground">{workout.ended_at ? 'Completed' : 'Active'}</span></div>)}</div> : <p className="py-8 text-sm text-muted-foreground">Your sessions will appear here.</p>}</section>}
+    {section === 'history' && <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5"><h2 className="text-sm font-medium">Training history</h2>{sessions.isLoading ? <div className="mt-4 h-20 animate-pulse rounded-xl bg-muted/60" /> : sessions.isError ? <p role="status" className="py-8 text-sm text-muted-foreground">Training history could not be loaded.</p> : sessions.data?.length ? <div className="mt-2 divide-y divide-border/50">{sessions.data.map(workout => <div key={workout.id} className="flex items-center gap-3 py-3"><div className="grid size-9 place-items-center rounded-xl bg-accent/10 text-accent"><Dumbbell className="size-4" /></div><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{workout.title}</p><p className="text-xs text-muted-foreground">{new Date(workout.started_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p></div><span className="text-xs text-muted-foreground">{workout.ended_at ? 'Completed' : 'Active'}</span></div>)}</div> : <p className="py-8 text-sm text-muted-foreground">Your sessions will appear here.</p>}</section>}
   </div>
 }
 
@@ -375,8 +374,8 @@ export function Fitness() {
   const recentFoods = recent.data ?? emptyFoods
   const favoriteFoods = favorites.data ?? emptyFoods
   const favoriteIds = useMemo(() => new Set(favoriteFoods.flatMap(food => [food.id, food.source_id ?? ''])), [favoriteFoods])
-  return <main className="mx-auto w-full max-w-5xl px-4 pb-12 pt-6 sm:px-7 lg:px-10">
-    <header className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground"><Activity className="size-3.5 text-emerald-500" /> Personal wellbeing</p><h1 className="text-3xl font-semibold tracking-tight sm:text-[2rem]">Fitness</h1><p className="mt-1 text-sm text-muted-foreground">A little more awareness, one day at a time.</p></div>
+  return <main className="mx-auto w-full max-w-6xl px-4 pb-12 pt-6 sm:px-7 lg:px-10">
+    <header className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground"><Activity className="size-3.5 text-accent" /> Personal wellbeing</p><h1 className="text-3xl font-semibold tracking-tight sm:text-[2rem]">Fitness</h1><p className="mt-1 text-sm text-muted-foreground">A little more awareness, one day at a time.</p></div>
       <div className="flex max-w-full overflow-x-auto rounded-xl border border-border/60 bg-card p-1" role="tablist" aria-label="Fitness sections"><button onClick={() => setTab('nutrition')} className={`flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors ${tab === 'nutrition' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} role="tab" aria-selected={tab === 'nutrition'}><Apple className="size-4" /> Nutrition</button><button onClick={() => setTab('workouts')} className={`flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors ${tab === 'workouts' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} role="tab" aria-selected={tab === 'workouts'}><Dumbbell className="size-4" /> Workouts</button></div>
     </header>
     {tab === 'nutrition' ? <div className="space-y-4">

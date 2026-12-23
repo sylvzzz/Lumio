@@ -263,7 +263,7 @@ class DB:
         row = self.fetch_one("SELECT user_id AS id, calories, protein_g, carbs_g, fat_g FROM nutrition_goals WHERE user_id = %s", [self.user_id])
         if row:
             return row
-        return {"id": self.user_id, "calories": 2000, "protein_g": 100, "carbs_g": 250, "fat_g": 67}
+        return {"id": self.user_id, "calories": None, "protein_g": None, "carbs_g": None, "fat_g": None}
 
     def update_nutrition_goals(self, fields: dict) -> dict:
         goals = {**self.nutrition_goals(), **fields}
