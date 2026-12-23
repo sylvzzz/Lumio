@@ -19,7 +19,7 @@ const useChatSelection = create<{ id: string | null; select: (id: string) => voi
 }))
 
 export function useChatComposer() {
-  const { data: sessions, isLoading } = useChatSessions()
+  const { data: sessions, isLoading, isError } = useChatSessions()
   const queryClient = useQueryClient()
   const selected = useChatSelection(s => s.id)
   const select = useChatSelection(s => s.select)
@@ -89,5 +89,5 @@ export function useChatComposer() {
     await queryClient.invalidateQueries({ queryKey: ['chat-sessions'] })
   }, [queryClient, select])
 
-  return { input, setInput, sending, messages, isLoading, currentSession, sessions, selectSession: select, handleSend, handleNewChat }
+  return { input, setInput, sending, messages, isLoading, sessionsError: isError, currentSession, sessions, selectSession: select, handleSend, handleNewChat }
 }

@@ -1,5 +1,55 @@
 # Roadmap
 
+## Fitness quality milestone checklist
+
+Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist current as each phase is verified.
+
+- [ ] Phase 0: finish browser verification; migration, ACL/RLS and authenticated API checks are complete, but browser tests remain blocked by missing Playwright package access.
+- [ ] Phase 1: document Lumio's visual tokens/components and align Fitness across themes and viewports.
+- [ ] Phase 2: provide clear Today, Nutrition, Workouts and Progress destinations with explicit loading, empty and error states.
+- [ ] Phase 3: build resumable, optional, localized onboarding with no arbitrary targets.
+- [ ] Phase 4: add deterministic, sourced and safeguarded nutrition calculations and editable, history-preserving goals.
+- [ ] Phase 5: add optional trend-based proposals with minimum data rules and explicit approval.
+- [ ] Phase 6: make Today useful for meals, macros, weight, workouts and water, including first-use guidance.
+- [ ] Phase 7: add compact, hideable Fitness information to the main dashboard without sensitive-data exposure.
+- [ ] Phase 8: verify legitimate food sources, search relevance, serving integrity, attribution and provider failure behavior.
+- [ ] Phase 9: complete fast diary logging, quantity handling, editing, duplication, favorites, recipes and custom foods.
+- [ ] Phase 10: complete meal-plan editing and shopping-list lifecycle while keeping planned and consumed food distinct.
+- [ ] Phase 11: provide a large, licensed, searchable exercise catalogue plus user-created exercises.
+- [ ] Phase 12: complete persistent, touch-friendly workouts, set types, rest, performance and session summaries.
+- [ ] Phase 13: complete reusable multi-week training programs and safe Calendar scheduling/editing.
+- [ ] Phase 14: add persisted weight/nutrition/training progress views without fabricated data.
+- [ ] Phase 15: add optional, safe and disableable motivational feedback.
+- [ ] Phase 16: extend the existing assistant/GenUI through bounded authoritative tools and existing approval rules.
+- [ ] Phase 17: review Bencho/BoardUI licensing and compatibility; use only components that fit Lumio.
+- [ ] Phase 18: refine accessible microinteractions with reduced-motion support.
+- [ ] Phase 19: complete PT-PT and English coverage without mixed-language views.
+- [ ] Phase 20: run new/existing-user browser journeys, failure cases, localization, themes and required viewports.
+- [ ] Phase 21: run required suites/builds, collect review screenshots, commit verified slices locally and produce the acceptance matrix.
+
+### Milestone findings and completed work
+
+- [x] Confirmed branch/baseline and preserved the pre-existing `backend/.env.example` modification.
+- [x] Inspected the data model, migration files, API handlers, DB queries, test migration runner and Docker database startup script.
+- [x] Found that the volume startup path did not apply migration 013, although chat queries now select `chats.context_summary`.
+- [x] Found that the existing-volume startup grant list omitted workout-template, meal-plan, training-program and shopping-list tables.
+- [x] Changed fresh/existing startup paths to apply every ordered migration file; existing volumes still use additive migrations and are never reset.
+- [x] Granted the app role DML access to all existing public tables after migrations; RLS policies remain enforced.
+- [x] Changed the isolated PostgreSQL test runner to use the same migration glob twice. Migrations completed twice; API test setup stopped because Python lacks `argon2`. The test run reported 26 tests with one setup error and two skips.
+- [x] Bounded TanStack Query retries to one retry globally (no retry for HTTP 401) and added error states for meal plans, workout templates, training programs and chat sessions.
+- [x] Frontend lint and production build passed. Shell syntax, Python compile and `git diff --check` passed.
+- [x] Located the actual Compose entry at `https://localhost` (Nginx HTTPS :443 → frontend/backend); the persistent PostgreSQL 15 bind directory was present. Created and verified `/tmp/lumio-fitness-backup/postgres-before-fitness-migrations-20261223.tar.gz` (SHA-256 `5dca25ff676e6b6ad77abd4341ddb4802dfce0bc07fd1a244ada849c95713577`) before startup.
+- [x] Rebuilt and started existing services without removing volumes. Database startup applied migrations through 013; persistent schema check confirmed `chats.context_summary`, meal plans, templates and training plans.
+- [x] Tightened app grants to CONNECT, schema USAGE, table-scoped DML on 27 app tables and four auth functions; removed database/schema CREATE and blanket table/function grants. All public tables were RLS-enabled.
+- [x] Authenticated HTTPS checks returned 200 for the four original routes and all Fitness GET routes. Food provider search returned 503 when unavailable; no HTTP 500 or traceback appeared in backend logs.
+- [x] Verified chat cross-user isolation using two temporary accounts and removed both exact synthetic accounts and their test chat.
+
+### Runtime verification still blocked
+
+- [ ] Run the browser suite. The host has a Chromium cache but no Playwright package; npm registry/cache resolution did not complete, so it was not installed into the project.
+- [x] Use the supported backend interpreter `backend/.venv/bin/python`: full PostgreSQL/API suite passed (36 tests, two optional skips).
+- [ ] Continue remaining phases after the runtime reliability check.
+
 ## Fitness & Nutrition (Lumio integration)
 
 ### Discovery and architecture

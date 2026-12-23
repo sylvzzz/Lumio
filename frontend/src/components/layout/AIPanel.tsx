@@ -10,14 +10,16 @@ import { sourceFiles } from '@/lib/sources'
 import { TypingDots } from '@/components/TypingDots'
 import { useT } from '@/hooks/useUser'
 import { ContextIndicator } from '@/components/assistant/ContextIndicator'
+import { useLabel } from '@/components/assistant/labels'
 
 export function AIPanel() {
   const t = useT()
+  const label = useLabel()
   const shouldReduceMotion = useReducedMotion()
   const width = useAIPanelStore((s) => s.width)
   const setWidth = useAIPanelStore((s) => s.setWidth)
   const closePanel = useAIPanelStore((s) => s.closePanel)
-  const { input, setInput, sending, messages, isLoading, currentSession, handleSend, handleNewChat, sessions, selectSession } = useChatComposer()
+  const { input, setInput, sending, messages, isLoading, sessionsError, currentSession, handleSend, handleNewChat, sessions, selectSession } = useChatComposer()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoScrollRef = useRef(true)
@@ -111,7 +113,7 @@ export function AIPanel() {
         </div>
       </motion.div>
 
-      <div className="px-4 pt-2"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} disabled={sending} /></div>
+      <div className="px-4 pt-2"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} disabled={sending} />{sessionsError && <p role="status" className="mt-2 text-xs text-destructive">{label('As conversas não puderam ser carregadas.', 'Conversations could not be loaded.')}</p>}</div>
       <ContextIndicator session={currentSession?.id ?? messages.find(message => message.session)?.session ?? null} messageCount={messages.length} />
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 lg:px-5 lg:py-5 space-y-4">
         {!currentSession && !isLoading && messages.length === 0 && (

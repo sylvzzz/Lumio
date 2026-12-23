@@ -11,7 +11,13 @@ import { Toaster } from '@/components/ui/sonner'
 import AuthGate from './pages/AuthGate'
 import { AuthError } from '@/pages/AuthError'
 
-const queryClient = new QueryClient()
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (failureCount, error) => !(error instanceof Error && error.message.includes('API error: 401')) && failureCount < 1,
+    },
+  },
+})
 
 const router = createBrowserRouter([
   {

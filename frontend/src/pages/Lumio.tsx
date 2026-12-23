@@ -9,12 +9,14 @@ import { SourceRows } from '@/components/SourceRows'
 import { sourceFiles } from '@/lib/sources'
 import { TypingDots } from '@/components/TypingDots'
 import { ContextIndicator } from '@/components/assistant/ContextIndicator'
+import { useLabel } from '@/components/assistant/labels'
 
 export function Lumio() {
   const t = useT()
+  const label = useLabel()
   const { user } = useUser()
   const reduceMotion = useReducedMotion()
-  const { input, setInput, sending, messages, handleSend, sessions, currentSession, selectSession, handleNewChat } = useChatComposer()
+  const { input, setInput, sending, messages, sessionsError, handleSend, sessions, currentSession, selectSession, handleNewChat } = useChatComposer()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoScrollRef = useRef(true)
@@ -48,7 +50,7 @@ export function Lumio() {
 
   return (
     <div className="h-full lg:h-[calc(100dvh_-_4rem)] flex flex-col -mx-4 lg:-mx-10 lg:-my-8">
-      <div className="px-4 pt-3 max-w-3xl w-full mx-auto"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} onNew={handleNewChat} disabled={sending} /></div>
+      <div className="px-4 pt-3 max-w-3xl w-full mx-auto"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} onNew={handleNewChat} disabled={sending} />{sessionsError && <p role="status" className="mt-2 text-xs text-destructive">{label('As conversas não puderam ser carregadas.', 'Conversations could not be loaded.')}</p>}</div>
       <div className="max-w-3xl w-full mx-auto"><ContextIndicator session={currentSession?.id ?? messages.find(message => message.session)?.session ?? null} messageCount={messages.length} /></div>
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-6 lg:py-8">
         {messages.length === 0 ? (

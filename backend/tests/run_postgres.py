@@ -28,19 +28,8 @@ with tempfile.TemporaryDirectory(prefix='lumio-agent-test-') as tmp:
         psql = [BIN / 'psql', '-h', tmp, '-p', port, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1']
         subprocess.run(psql + ['-f', ROOT / 'database/tools/lumio.sql'], check=True, stdout=subprocess.DEVNULL)
         for _ in range(2):
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/001_assistant.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/002_fitness_nutrition.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/003_fitness_food_library.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/004_food_provider_sources.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/005_workout_tracking.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/006_fitness_profile.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/007_workout_templates.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/008_meal_planning.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/009_training_programs.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/010_calendar_training_links.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/011_calendar_workout_history.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/012_nutrition_shopping_lists.sql'], check=True, stdout=subprocess.DEVNULL)
-            subprocess.run(psql + ['-f', ROOT / 'database/migrations/013_assistant_context_summary.sql'], check=True, stdout=subprocess.DEVNULL)
+            for migration in sorted((ROOT / 'database/migrations').glob('*.sql')):
+                subprocess.run(psql + ['-f', migration], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(psql + ['-c', 'CREATE ROLE lumio_agent_test LOGIN; GRANT USAGE ON SCHEMA public TO lumio_agent_test; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lumio_agent_test; GRANT EXECUTE ON FUNCTION lumio_login(TEXT, TEXT), lumio_register(TEXT, TEXT, TEXT), lumio_get_credentials(TEXT), lumio_set_password(TEXT, TEXT) TO lumio_agent_test;'], check=True, stdout=subprocess.DEVNULL)
         env = {**os.environ, 'LUMIO_TEST_DATABASE_URL': f'host={tmp} port={port} dbname=postgres user=lumio_agent_test', 'LUMIO_DATA_DIR': str(app_data)}
         target = os.environ.get('LUMIO_TEST_TARGET')
