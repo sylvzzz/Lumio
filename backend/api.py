@@ -33,7 +33,7 @@ from src.calendar_slots import as_aware, discover_slots, local_datetime
 
 from src import auth
 from src.db import DB
-from src.fitness import prepare_meal_plan, prepare_training_plan, scale_nutrients, search_food_providers
+from src.fitness import prepare_meal_plan, prepare_training_plan, scale_nutrients, search_food_providers, suggest_nutrition_targets
 from src.models import MinimalSource
 from src.qwen import Model
 from src.rag import RAG
@@ -77,6 +77,16 @@ class NutritionGoalInput(BaseModel):
     protein_g: float = Field(ge=0, le=1000)
     carbs_g: float = Field(ge=0, le=2000)
     fat_g: float = Field(ge=0, le=1000)
+
+
+class NutritionTargetPreviewInput(BaseModel):
+    age: int = Field(ge=19, le=78)
+    height_cm: float = Field(ge=100, le=230)
+    weight_kg: float = Field(ge=35, le=300)
+    equation: str = Field(pattern=r"^(male|female)$")
+    activity_level: str = Field(pattern=r"^(sedentary|light|moderate|active|very_active)$")
+    goal: str = Field(pattern=r"^(lose_weight|gain_weight|maintain|recomposition|general_fitness|track_only)$")
+    pregnant_or_breastfeeding: bool = False
 
 
 class FitnessProfileInput(BaseModel):
@@ -1472,6 +1482,15 @@ def toggle_favorite_fitness_food(food_id: str, request: Request, body: dict) -> 
 def update_fitness_goals(request: Request, body: NutritionGoalInput) -> dict:
     with DB(_uid(request)) as db:
         return db.update_nutrition_goals(body.model_dump())
+
+
+@app.post("/fitness/goals/preview/")
+def preview_fitness_goals(request: Request, body: NutritionTargetPreviewInput) -> dict:
+    _uid(request)
+    try:
+        return suggest_nutrition_targets(**body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/fitness/profile/")

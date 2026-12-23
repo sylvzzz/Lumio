@@ -35,7 +35,7 @@ Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist curr
 | 1 | Partially implemented | Shared tokens audited and Fitness width/accent aligned; full theme, component, motion and screenshot audit remains. |
 | 2 | Partially implemented | Existing Nutrition/Workout navigation remains; Today/Progress and hierarchy redesign remain. |
 | 3 | Not implemented | No resumable Fitness onboarding. |
-| 4 | Partially implemented | Manual targets and stable meal snapshots exist; deterministic target calculator/history/safety flow remain. New accounts now have no invented targets. |
+| 4 | Partially implemented | Deterministic preview endpoint, input eligibility and manual targets exist; no UI consumes the preview, and goal history/recalculation/provenance remain. New accounts have no invented targets. |
 | 5 | Not implemented | No trend proposal service or explicit approval UI. |
 | 6 | Partially implemented | Diary totals and target entry exist; weight, water, planned-workout summary and first-use guidance remain. |
 | 7 | Partially implemented | Hideable, localized compact dashboard summary ships; browser validation remains. |
@@ -52,7 +52,7 @@ Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist curr
 | 18 | Partially implemented | Existing reduced-motion support and some Fitness transitions exist; complete accessibility/motion review remains. |
 | 19 | Partially implemented | Shared Lumio UI localization exists; Fitness screens still contain mixed/English-only content. |
 | 20 | Blocked | Playwright dependency cannot be installed from available npm cache; no browser journeys/screenshots claimed. |
-| 21 | Partially implemented | Full PostgreSQL/API suite (36 pass, 2 optional skip), frontend build/lint and runtime HTTPS checks pass; browser/screenshot/live AI checks remain. |
+| 21 | Partially implemented | Full PostgreSQL/API suite (38 pass, 2 optional skips), frontend build/lint and runtime HTTPS checks pass; browser/screenshot/live AI checks remain. |
 
 ### Milestone findings and completed work
 
@@ -85,8 +85,19 @@ Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist curr
 - [x] Frontend TypeScript production build and lint passed after the unset-target change.
 - [x] Applied Lumio's existing accent token and shared dashboard content width to the Fitness summary/header, removing the custom green accent.
 - [x] Added a compact, hideable Dashboard Fitness summary via the existing cached day query; PT-PT and English controls are provided, and hidden widgets can be restored.
-- [x] The full PostgreSQL/API suite passed after updating the assistant partial-target fixture to explicitly save a baseline: 36 passed, 2 optional skips.
-- [ ] Phase 1 audit is documented from the current shared Lumio tokens: Geist Variable; semantic canvas/card/muted/accent/border surfaces; 6–20 px radii; apple-sm through apple-xl shadows; shared button/input/dialog components; 44 px mobile controls; reduced-motion support. Fitness still has English-only strings, a custom emerald accent, and its own narrower content width, so visual and localization work remains.
+- [x] Added a deterministic target-preview service and authenticated preview endpoint. It uses explicit Mifflin-St Jeor equation selection, adult/activity/goal inputs, returns assumptions, leaves saved targets untouched, and rejects under-19/over-78, pregnancy/breastfeeding and estimates below 1,000 kcal/day.
+- [x] Added deterministic equation, eligibility, low-intake and API non-persistence regression checks. Goal adjustments (−300 kcal/day for loss, +200 for gain, −100 for recomposition) are conservative product assumptions, not guaranteed outcome rates.
+- [x] The full PostgreSQL/API suite passed after updating the assistant partial-target fixture to explicitly save a baseline and adding target preview coverage: 38 passed, 2 optional skips.
+- [ ] Phase 1 audit is documented from the current shared Lumio tokens: Geist Variable; semantic canvas/card/muted/accent/border surfaces; 6–20 px radii; apple-sm through apple-xl shadows; shared button/input/dialog components; 44 px mobile controls; reduced-motion support. Full theme/component/motion visual verification remains.
+
+### Nutrition target preview references and limits
+
+- Resting energy uses the Mifflin–St Jeor equations (male +5, female −161), originally evaluated in healthy adults aged 19–78: [original study, PubMed](https://pubmed.ncbi.nlm.nih.gov/2305711/).
+- The user selects which equation applies. The API does not infer a value from the general Lumio gender field. Inputs use metric units and do not include exercise expenditure separately; the selected activity multiplier is treated as including habitual exercise to avoid double counting.
+- The NIDDK Body Weight Planner is intended for adults 18+ and excludes pregnancy/breastfeeding; it flags daily targets below 1,000 kcal as dangerously low. This preview uses the stricter Mifflin study age range and rejects such targets: [NIDDK planner](https://www.niddk.nih.gov/bwp.).
+- The protein allocation uses 0.8 g/kg for sedentary/light activity and 1.4 g/kg for moderate or greater activity, capped at 35% energy; ISSN describes 1.4–2.0 g/kg/day as sufficient for most exercising individuals: [ISSN position stand](https://pmc.ncbi.nlm.nih.gov/articles/PMC5477153/).
+- Carbohydrate is set at 45% of calories; protein is kept at or below 35%; fat receives the remaining estimated calories. These values sit at or within the adult AMDR ranges (carbohydrate 45–65%, fat 20–35%, protein 10–35%): [National Academies AMDR table](https://www.ncbi.nlm.nih.gov/books/NBK610333/?report=reader).
+- Activity factors (1.2, 1.375, 1.55, 1.725, 1.9) and goal adjustments are exposed in response assumptions; they are approximations, have not been individually validated, and outputs remain estimates. Users can continue tracking without any estimate. No UI yet consumes this endpoint; history/recalculation/override provenance remain missing.
 
 ## Fitness & Nutrition (Lumio integration)
 

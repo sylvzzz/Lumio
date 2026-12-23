@@ -67,6 +67,12 @@ class ApiTests(unittest.TestCase):
         default = self.client.get('/api/fitness/day/', params={'day': day})
         self.assertEqual(default.status_code, 200)
         self.assertIsNone(default.json()['goals']['calories'])
+        preview = self.client.post('/api/fitness/goals/preview/', json={
+            'age': 30, 'height_cm': 170, 'weight_kg': 70, 'equation': 'female',
+            'activity_level': 'moderate', 'goal': 'maintain',
+        })
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(self.client.get('/api/fitness/day/', params={'day': day}).json()['goals']['calories'], None)
         saved = self.client.put('/api/fitness/goals/', json={
             'calories': 2200, 'protein_g': 140, 'carbs_g': 240, 'fat_g': 70,
         })

@@ -3,10 +3,24 @@ import os
 import unittest
 from unittest.mock import patch
 
-from src.fitness import scale_nutrients, search_open_food_facts, search_usda_fdc, shopping_list_text
+from src.fitness import scale_nutrients, search_open_food_facts, search_usda_fdc, shopping_list_text, suggest_nutrition_targets
 
 
 class FitnessDomainTests(unittest.TestCase):
+    def test_goal_preview_is_deterministic_and_does_not_depend_on_user_data(self):
+        result = suggest_nutrition_targets(30, 170, 70, "female", "moderate", "lose_weight")
+        self.assertEqual(result["resting_kcal"], 1452)
+        self.assertEqual(result["maintenance_kcal"], 2250)
+        self.assertEqual(result["calories"], 1950)
+        self.assertEqual(result["protein_g"], 98)
+        self.assertTrue(result["assumptions"]["exercise_included_in_activity"])
+
+    def test_goal_preview_blocks_out_of_scope_adults_and_low_intake(self):
+        with self.assertRaises(ValueError):
+            suggest_nutrition_targets(18, 170, 70, "female", "moderate", "maintain")
+        with self.assertRaises(ValueError):
+            suggest_nutrition_targets(30, 150, 36, "female", "sedentary", "lose_weight")
+
     def test_scales_nutrients_deterministically(self):
         result = scale_nutrients({"calories": 123.4, "protein_g": 8.15, "carbs_g": 10, "fat_g": 2}, 150)
         self.assertEqual(result, {"calories": 185.1, "protein_g": 12.23, "carbs_g": 15, "fat_g": 3})
