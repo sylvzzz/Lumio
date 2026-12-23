@@ -27,6 +27,33 @@ Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist curr
 - [ ] Phase 20: run new/existing-user browser journeys, failure cases, localization, themes and required viewports.
 - [ ] Phase 21: run required suites/builds, collect review screenshots, commit verified slices locally and produce the acceptance matrix.
 
+### Acceptance matrix — current
+
+| Phase | Current classification | Evidence / remaining acceptance gap |
+|---|---|---|
+| 0 | Implemented and verified, except browser verification | Persistent migrations/ACL/RLS and authenticated endpoints verified; browser package unavailable. |
+| 1 | Partially implemented | Shared tokens audited and Fitness width/accent aligned; full theme, component, motion and screenshot audit remains. |
+| 2 | Partially implemented | Existing Nutrition/Workout navigation remains; Today/Progress and hierarchy redesign remain. |
+| 3 | Not implemented | No resumable Fitness onboarding. |
+| 4 | Partially implemented | Manual targets and stable meal snapshots exist; deterministic target calculator/history/safety flow remain. New accounts now have no invented targets. |
+| 5 | Not implemented | No trend proposal service or explicit approval UI. |
+| 6 | Partially implemented | Diary totals and target entry exist; weight, water, planned-workout summary and first-use guidance remain. |
+| 7 | Partially implemented | Hideable, localized compact dashboard summary ships; browser validation remains. |
+| 8 | Partially implemented | Open Food Facts and optional USDA providers exist; local generic catalogue, broad live coverage and provider resilience remain unverified. |
+| 9 | Partially implemented | Diary editing, repeat, favorites and custom foods exist; recipes, portions/units and complete workflow remain. |
+| 10 | Partially implemented | Plans and persistent shopping lists exist; full date movement, replacement/reorder and UX completeness remain. |
+| 11 | Partially implemented | Searchable catalogue/custom exercises exist; substantial licensed 500+ catalogue is not present. |
+| 12 | Partially implemented | Persisted active workouts, sets and rest timer exist; complete set types, one-hand UX and summaries remain. |
+| 13 | Partially implemented | Programs and Calendar links exist; full progression/editor and user journey remain. |
+| 14 | Not implemented | No persisted weight history or requested progress charts. |
+| 15 | Not implemented | No optional motivational features. |
+| 16 | Partially implemented | Existing assistant and approval tools cover several Fitness resources; required breadth and live provider UX remain. |
+| 17 | Not implemented | Bencho/BoardUI licensing and compatibility review not completed. |
+| 18 | Partially implemented | Existing reduced-motion support and some Fitness transitions exist; complete accessibility/motion review remains. |
+| 19 | Partially implemented | Shared Lumio UI localization exists; Fitness screens still contain mixed/English-only content. |
+| 20 | Blocked | Playwright dependency cannot be installed from available npm cache; no browser journeys/screenshots claimed. |
+| 21 | Partially implemented | Full PostgreSQL/API suite (36 pass, 2 optional skip), frontend build/lint and runtime HTTPS checks pass; browser/screenshot/live AI checks remain. |
+
 ### Milestone findings and completed work
 
 - [x] Confirmed branch/baseline and preserved the pre-existing `backend/.env.example` modification.
