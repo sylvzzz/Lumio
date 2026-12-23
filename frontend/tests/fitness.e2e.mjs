@@ -31,6 +31,7 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('response', response => { if (response.url().includes('/fitness/training-plans/')) console.log('Training plan response', response.status(), response.url()) })
+  page.on('response', async response => { if (response.url().includes('/api/calendar-events/') && response.status() >= 400) console.error('Calendar request failed', response.status(), await response.text()) })
   await page.addInitScript(() => { localStorage.setItem('language', 'en'); localStorage.setItem('theme', 'light') })
   const pages = [
     ['notes', '/notes', 'Notes'], ['tasks', '/tasks', 'Tasks'], ['calendar', '/calendar', 'Calendar'],
@@ -82,7 +83,29 @@ try {
     await page.screenshot({ path: `${output}/training-plan-failure.png`, fullPage: true })
     assert.fail('Saved training session did not render')
   }
-  await page.locator('details').filter({ hasText: 'Review strength plan' }).getByRole('button', { name: 'Start', exact: true }).click()
+  const planDisclosure = page.locator('details').filter({ hasText: 'Review strength plan' })
+  await planDisclosure.getByRole('button', { name: 'Schedule', exact: true }).click()
+  const scheduledDay = new Date(Date.now() + 4 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Lisbon' })
+  await planDisclosure.getByLabel('Workout start time').fill(`${scheduledDay}T18:00`)
+  const scheduleResponsePromise = page.waitForResponse(response => response.request().method() === 'POST' && response.url().includes('/api/calendar-events/'))
+  await planDisclosure.getByRole('button', { name: 'Add to Calendar' }).click()
+  const scheduleResponse = await scheduleResponsePromise
+  assert.equal(scheduleResponse.status(), 200, await scheduleResponse.text())
+  const scheduledEvent = await scheduleResponse.json()
+  const persistedProgram = await (await context.request.get(`/api/fitness/training-plans/${savedTrainingPlan.id}/`)).json()
+  console.log('Persisted calendar link', { eventId: scheduledEvent.id, eventSessionId: scheduledEvent.training_session_id, programSession: persistedProgram.sessions[0].calendar_event_id })
+  assert.equal(persistedProgram.sessions[0].calendar_event_id, scheduledEvent.id)
+  await page.goto('/fitness?tab=workouts')
+  await page.getByRole('tab', { name: /Workouts/ }).click()
+  const refreshedPlanDisclosure = page.locator('details').filter({ hasText: 'Review strength plan' })
+  await refreshedPlanDisclosure.locator('summary').click()
+  await refreshedPlanDisclosure.getByText(/Upper A/).waitFor({ timeout: 10000 })
+  await refreshedPlanDisclosure.getByRole('link', { name: /Scheduled/ }).waitFor({ timeout: 10000 })
+  await refreshedPlanDisclosure.getByRole('link', { name: /Scheduled/ }).click()
+  await page.getByRole('heading', { name: 'Calendar' }).waitFor()
+  await page.getByRole('button', { name: 'Start workout' }).waitFor()
+  await page.screenshot({ path: `${output}/calendar-workout-linked-mobile-dark.png`, fullPage: true })
+  await page.getByRole('button', { name: 'Start workout' }).click()
   await page.getByRole('heading', { name: 'Barbell bench press' }).waitFor()
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   await page.getByText('Completed', { exact: true }).waitFor()

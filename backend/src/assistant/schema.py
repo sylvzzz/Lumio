@@ -38,6 +38,7 @@ class EventFields(Contract):
     end_time: datetime | None = None
     all_day: bool | None = None
     color: Annotated[str, Field(pattern=r'^#[0-9a-fA-F]{6}$')] | None = None
+    training_session_id: UUID | None = None
 
 
 class MealFields(Contract):

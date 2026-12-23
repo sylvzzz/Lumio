@@ -220,6 +220,15 @@ def prepare_fields(db, action: ActionInput, before: dict | None, zone):
         if end <= start:
             raise ValueError('Event end must be after start')
         fields.update(start_time=start.isoformat(), end_time=end.isoformat())
+        if action.operation != 'create' and 'training_session_id' in action.fields:
+            raise ValueError('A training session link can only be set when scheduling a workout')
+        if action.operation == 'create' and fields.get('training_session_id'):
+            session = db.training_session(str(fields['training_session_id']))
+            if not session:
+                raise ValueError('Training session was not found or is not owned by this user')
+            if session.get('calendar_event_id'):
+                raise ValueError('Training session already has a calendar event')
+            fields['training_session_id'] = str(fields['training_session_id'])
     return fields
 
 

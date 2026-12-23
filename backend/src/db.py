@@ -58,7 +58,7 @@ class DB:
     _USER_COLS = "id, email, google_id, name, gender, age, language, created_at"
     _NOTE_COLS = "id, content, is_pinned, created_at, updated_at"
     _TASK_COLS = "id, title, done, priority, due_date, completed_at, created_at, updated_at"
-    _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color, created_at, updated_at"
+    _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color, training_session_id, created_at, updated_at"
     _CHAT_COLS = "id, title, created_at, updated_at"
     _MSG_COLS = "id, role, content, sources, structured, sent_at AS created_at"
     _DOC_COLS = (
@@ -212,13 +212,29 @@ class DB:
 
     def create_event(self, ev: dict) -> dict:
         self.lock_workspace()
+        session_id = ev.get("training_session_id")
+        if session_id:
+            session = self.training_session(str(session_id))
+            if not session:
+                raise ValueError("Training session not found")
+            if session.get("calendar_event_id"):
+                raise ValueError("Training session is already scheduled")
+            conflict = self.fetch_one("SELECT title FROM calendar_events WHERE start_time < %s AND end_time > %s ORDER BY start_time LIMIT 1", [ev["end_time"], ev["start_time"]])
+            if conflict:
+                raise ValueError(f"Workout time conflicts with {conflict['title']}")
         return self.fetch_one(
             "INSERT INTO calendar_events"
-            " (user_id, title, description, start_time, end_time, all_day, color)"
-            f" VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {self._EVENT_COLS}",
+            " (user_id, title, description, start_time, end_time, all_day, color, training_session_id)"
+            f" VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING {self._EVENT_COLS}",
             [self.user_id, ev["title"], ev.get("description") or "", ev["start_time"],
-             ev["end_time"], bool(ev.get("all_day")), ev.get("color") or "#3b82f6"],
+             ev["end_time"], bool(ev.get("all_day")), ev.get("color") or "#3b82f6", ev.get("training_session_id")],
         )
+
+    def training_session(self, session_id: str) -> dict | None:
+        return self.fetch_one(
+            "SELECT id,plan_id,week_number,weekday,title,estimated_minutes,position,"
+            "(SELECT id FROM calendar_events WHERE training_session_id=training_plan_sessions.id) AS calendar_event_id "
+            "FROM training_plan_sessions WHERE id=%s", [session_id])
 
     def update_event(self, event_id: str, fields: dict) -> dict | None:
         self.lock_workspace()
@@ -490,7 +506,10 @@ class DB:
     def training_plan(self, plan_id: str, lock: bool = False) -> dict | None:
         plan = self.fetch_one("SELECT id,title,objective,starts_on,duration_weeks,created_at,updated_at FROM training_plans WHERE id=%s" + (" FOR UPDATE" if lock else ""), [plan_id])
         if not plan: return None
-        plan["sessions"] = self.fetch_all("SELECT id,week_number,weekday,title,estimated_minutes,position FROM training_plan_sessions WHERE plan_id=%s ORDER BY week_number,weekday,position", [plan_id])
+        plan["sessions"] = self.fetch_all("SELECT s.id,s.week_number,s.weekday,s.title,s.estimated_minutes,s.position,"
+            "e.id AS calendar_event_id,e.start_time AS scheduled_start_time,e.end_time AS scheduled_end_time "
+            "FROM training_plan_sessions s LEFT JOIN calendar_events e ON e.training_session_id=s.id "
+            "WHERE s.plan_id=%s ORDER BY s.week_number,s.weekday,s.position", [plan_id])
         for session in plan["sessions"]:
             session["exercises"] = self.fetch_all("SELECT pe.id,pe.exercise_id,e.name,e.muscle_group,e.equipment,e.instructions,pe.target_sets,pe.rep_min,pe.rep_max,pe.target_weight_kg,pe.rest_seconds,pe.position FROM training_plan_exercises pe JOIN exercises e ON e.id=pe.exercise_id WHERE pe.session_id=%s ORDER BY pe.position", [session["id"]])
         return plan
@@ -531,6 +550,9 @@ class DB:
         session = next((item for item in plan["sessions"] if item["id"] == session_id), None)
         if not session: raise ValueError("Training plan session not found")
         return self.start_active_workout(session["title"], [str(item["exercise_id"]) for item in session["exercises"]])
+
+    def calendar_workout(self, event_id: str) -> dict | None:
+        return self.fetch_one("SELECT training_session_id FROM calendar_events WHERE id=%s", [event_id])
 
     def create_exercise(self, values: dict) -> dict:
         return self.fetch_one("INSERT INTO exercises(user_id,name,muscle_group,equipment,instructions) VALUES(%s,%s,%s,%s,%s) RETURNING id,name,muscle_group,equipment,instructions,TRUE AS custom", [self.user_id,values["name"],values["muscle_group"],values["equipment"],values["instructions"]])

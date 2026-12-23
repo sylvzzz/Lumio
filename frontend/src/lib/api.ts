@@ -61,6 +61,7 @@ export interface CalendarEvent {
   end_time: string
   all_day: boolean
   color: string
+  training_session_id?: string | null
 }
 
 export interface CalendarEventInput {
@@ -71,6 +72,7 @@ export interface CalendarEventInput {
   all_day: boolean
   color: string
   timezone?: string
+  training_session_id?: string
 }
 
 export interface Task {
@@ -180,7 +182,7 @@ export interface WorkoutDetail extends WorkoutSession { exercises: WorkoutExerci
 export interface Exercise { id: string; name: string; muscle_group: string; equipment: string; instructions: string; custom: boolean }
 export interface WorkoutTemplate { id: string; title: string; exercise_ids: string[]; exercise_names: string[]; created_at: string; updated_at: string }
 export interface TrainingPlanExercise { id: string; exercise_id: string; name: string; muscle_group: string; equipment: string; target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number }
-export interface TrainingPlanSession { id: string; week_number: number; weekday: number; title: string; estimated_minutes: number; exercises: TrainingPlanExercise[] }
+export interface TrainingPlanSession { id: string; week_number: number; weekday: number; title: string; estimated_minutes: number; calendar_event_id: string | null; scheduled_start_time: string | null; scheduled_end_time: string | null; exercises: TrainingPlanExercise[] }
 export interface TrainingPlan { id: string; title: string; objective: string; starts_on: string; duration_weeks: number; sessions: TrainingPlanSession[] }
 
 export type LoginErrorCode =
@@ -328,6 +330,7 @@ export const api = {
     create: (data: CalendarEventInput) => mutate<CalendarEvent>('/calendar-events/', 'POST', data),
     update: (id: string, data: CalendarEventInput) => mutate<CalendarEvent>(`/calendar-events/${id}/`, 'PATCH', data),
     delete: (id: string) => mutate<void>(`/calendar-events/${id}/`, 'DELETE'),
+    startWorkout: (id: string) => mutate<WorkoutDetail>(`/calendar-events/${id}/start-workout/`, 'POST', {}),
   },
   tasks: {
     list: () => fetchJSON<Task[]>('/tasks/'),

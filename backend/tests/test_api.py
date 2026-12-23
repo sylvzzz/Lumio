@@ -3,6 +3,8 @@ import importlib
 import json
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -60,7 +62,7 @@ class ApiTests(unittest.TestCase):
         self.client.close()
 
     def test_fitness_authenticated_endpoints_and_user_isolation(self):
-        day = '2026-12-22'
+        day = datetime.now(ZoneInfo('Europe/Lisbon')).date().isoformat()
         default = self.client.get('/api/fitness/day/', params={'day': day})
         self.assertEqual(default.status_code, 200)
         self.assertEqual(default.json()['goals']['calories'], 2000)
@@ -74,7 +76,7 @@ class ApiTests(unittest.TestCase):
         }).status_code, 422)
         meal = self.client.post('/api/fitness/meals/', json={
             'food_name': 'Arroz cozido', 'meal_type': 'lunch', 'quantity_g': 150,
-            'eaten_at': '2026-12-22T13:00:00+00:00', 'source': 'manual',
+            'eaten_at': f'{day}T13:00:00+00:00', 'source': 'manual',
             'nutrients_per_100g': {'calories': 130, 'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3},
         })
         self.assertEqual(meal.status_code, 200, meal.text)
@@ -203,20 +205,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['goals']['protein_g'], 150)
 
     def test_meal_plan_is_separate_from_diary_and_consumption_is_idempotent(self):
+        start = datetime.now(ZoneInfo('Europe/Lisbon')).date()
+        end = start + timedelta(days=6)
+        plan_start, plan_end = start.isoformat(), end.isoformat()
         foods = []
         for name, calories in [('Ovos', 143), ('Banana', 89)]:
             foods.append(self.client.post('/api/fitness/foods/custom/', json={
                 'name': name, 'calories': calories, 'protein_g': 10, 'carbs_g': 20, 'fat_g': 5,
             }).json())
-        payload = {'title': 'Semana simples', 'start_date': '2026-12-21', 'end_date': '2026-12-27', 'meals': [
-            {'planned_date': '2026-12-22', 'meal_type': 'breakfast', 'title': 'Pequeno-almoço', 'items': [
+        payload = {'title': 'Semana simples', 'start_date': plan_start, 'end_date': plan_end, 'meals': [
+            {'planned_date': plan_start, 'meal_type': 'breakfast', 'title': 'Pequeno-almoço', 'items': [
                 {'food_id': foods[0]['id'], 'quantity_g': 100}, {'food_id': foods[1]['id'], 'quantity_g': 120}]}]}
         created = self.client.post('/api/fitness/meal-plans/', json=payload)
         self.assertEqual(created.status_code, 200, created.text)
         plan = created.json()
         self.assertEqual(len(plan['meals']), 1)
-        self.assertEqual(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals'], [])
-        shopping = self.client.get('/api/fitness/shopping-list/', params={'start': '2026-12-21', 'end': '2026-12-27'}).json()
+        self.assertEqual(self.client.get('/api/fitness/day/', params={'day': plan_start}).json()['meals'], [])
+        shopping = self.client.get('/api/fitness/shopping-list/', params={'start': plan_start, 'end': plan_end}).json()
         self.assertEqual(len(shopping), 2)
         planned_meal = plan['meals'][0]
         quantities = {planned_meal['items'][0]['id']: 80}
@@ -225,7 +230,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(float(consumed.json()[0]['quantity_g']), 80)
         again = self.client.post(f"/api/fitness/planned-meals/{planned_meal['id']}/consume/", json={'quantities': quantities})
         self.assertEqual([x['id'] for x in again.json()], [x['id'] for x in consumed.json()])
-        self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': '2026-12-22'}).json()['meals']), 2)
+        self.assertEqual(len(self.client.get('/api/fitness/day/', params={'day': plan_start}).json()['meals']), 2)
         duplicate = self.client.post(f"/api/fitness/meal-plans/{plan['id']}/duplicate/")
         self.assertEqual(duplicate.status_code, 200, duplicate.text)
         self.assertNotEqual(duplicate.json()['id'], plan['id'])
@@ -287,14 +292,35 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(created.status_code, 200, created.text)
         program = created.json()
         self.assertEqual(program['sessions'][0]['exercises'][0]['exercise_id'], exercise['id'])
-        with TestClient(self.api.app) as foreign:
-            register(foreign)
-            self.assertEqual(foreign.get(f"/api/fitness/training-plans/{program['id']}/").status_code, 404)
-            self.assertEqual(foreign.post(f"/api/fitness/training-plans/{program['id']}/sessions/{program['sessions'][0]['id']}/start/").status_code, 404)
         started = self.client.post(f"/api/fitness/training-plans/{program['id']}/sessions/{program['sessions'][0]['id']}/start/")
         self.assertEqual(started.status_code, 200, started.text)
         self.assertEqual(started.json()['title'], 'Upper A')
         self.assertEqual(started.json()['exercises'][0]['exercise_id'], exercise['id'])
+        self.assertEqual(self.client.post(f"/api/fitness/workouts/{started.json()['id']}/finish/").status_code, 200)
+        starts_at = datetime.now(timezone.utc) + timedelta(days=2)
+        event_action = {'kind': 'event', 'operation': 'create', 'fields': {
+            'title': 'Upper A', 'description': 'Linked training plan session',
+            'start_time': starts_at.isoformat(), 'end_time': (starts_at + timedelta(minutes=45)).isoformat(),
+            'all_day': False, 'training_session_id': program['sessions'][0]['id']}}
+        event_proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': event_action})
+        self.assertEqual(event_proposal.status_code, 200, event_proposal.text)
+        event_plan = event_proposal.json()
+        event_result = self.client.post(f"/api/agent/plans/{event_plan['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [event_plan['actions'][0]['id']]})
+        self.assertEqual(event_result.json()['results'][0]['status'], 'success', event_result.text)
+        event_id = event_result.json()['results'][0]['entity_id']
+        duplicate = self.client.post('/api/calendar-events/', json={**event_action['fields']})
+        self.assertEqual(duplicate.status_code, 409)
+        saved = self.client.get(f"/api/fitness/training-plans/{program['id']}/").json()
+        self.assertEqual(saved['sessions'][0]['calendar_event_id'], event_id)
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get(f"/api/fitness/training-plans/{program['id']}/").status_code, 404)
+            self.assertEqual(foreign.post(f"/api/fitness/training-plans/{program['id']}/sessions/{program['sessions'][0]['id']}/start/").status_code, 404)
+            self.assertEqual(foreign.post(f'/api/calendar-events/{event_id}/start-workout/').status_code, 404)
+        started_from_calendar = self.client.post(f'/api/calendar-events/{event_id}/start-workout/')
+        self.assertEqual(started_from_calendar.status_code, 200, started_from_calendar.text)
+        self.assertEqual(started_from_calendar.json()['title'], 'Upper A')
+        self.assertEqual(self.client.post(f"/api/fitness/workouts/{started_from_calendar.json()['id']}/finish/").status_code, 200)
         proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'training_plan', 'operation': 'create', 'fields': payload}})
         self.assertEqual(proposal.status_code, 200, proposal.text)
         proposed = proposal.json()

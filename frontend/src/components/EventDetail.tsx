@@ -1,4 +1,4 @@
-import { Calendar, Clock, Pencil } from 'lucide-react'
+import { Calendar, Clock, Dumbbell, Pencil } from 'lucide-react'
 import type { CalendarEvent } from '@/lib/api'
 import {
   Dialog,
@@ -14,9 +14,10 @@ interface EventDetailProps {
   open: boolean
   onClose: () => void
   onEdit?: () => void
+  onStartWorkout?: () => void
 }
 
-export function EventDetail({ event, open, onClose, onEdit }: EventDetailProps) {
+export function EventDetail({ event, open, onClose, onEdit, onStartWorkout }: EventDetailProps) {
   const t = useT()
   const lang = useLang()
   const locale = localeOf(lang)
@@ -68,6 +69,7 @@ export function EventDetail({ event, open, onClose, onEdit }: EventDetailProps) 
           )}
         </div>
         {onEdit && event && <button className="flex items-center justify-center gap-2 text-sm bg-accent text-accent-foreground rounded-xl min-h-10 mt-4" onClick={onEdit}><Pencil className="size-4" />{lang === 'pt' ? 'Editar evento' : 'Edit event'}</button>}
+        {event?.training_session_id && onStartWorkout && <button className="flex items-center justify-center gap-2 text-sm bg-foreground text-background rounded-xl min-h-10 mt-2" onClick={onStartWorkout}><Dumbbell className="size-4" />{lang === 'pt' ? 'Iniciar treino' : 'Start workout'}</button>}
       </DialogContent>
     </Dialog>
   )

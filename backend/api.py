@@ -32,6 +32,7 @@ from src.fitness import prepare_meal_plan, prepare_training_plan, scale_nutrient
 from src.models import MinimalSource
 from src.qwen import Model
 from src.rag import RAG
+from src.paths import DATA_ROOT
 
 from authlib.integrations.starlette_client import OAuth
 from starlette.middleware.sessions import SessionMiddleware
@@ -328,7 +329,7 @@ app.add_middleware(
 )
 
 
-DATA_DIR = Path("data")
+DATA_DIR = DATA_ROOT
 
 
 def _ensure_shared_knowledge() -> None:
@@ -400,6 +401,7 @@ class CalendarEventCreate(BaseModel):
     end_time: str | None = None
     all_day: bool = False
     color: str = "#3b82f6"
+    training_session_id: UUID | None = None
 
 
 class ChatMessageReq(BaseModel):
@@ -1671,16 +1673,38 @@ def create_calendar_event(ev: CalendarEventCreate, request: Request) -> dict:
     if end < start:
         raise HTTPException(status_code=400, detail="end_time before start_time")
     with DB(_uid(request)) as db:
-        e = db.create_event({
-            "title": ev.title,
-            "description": ev.description,
-            "start_time": start,
-            "end_time": end,
-            "all_day": ev.all_day,
-            "color": ev.color,
-        })
+        try:
+            e = db.create_event({
+                "title": ev.title,
+                "description": ev.description,
+                "start_time": start,
+                "end_time": end,
+                "all_day": ev.all_day,
+                "color": ev.color,
+                "training_session_id": str(ev.training_session_id) if ev.training_session_id else None,
+            })
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     _rebuild_index(request)
     return e
+
+
+@app.post("/calendar-events/{event_id}/start-workout/")
+def start_workout_from_calendar_event(event_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        event = db.fetch_one("SELECT training_session_id FROM calendar_events WHERE id=%s", [str(event_id)])
+        if not event:
+            raise HTTPException(404, "Calendar event not found")
+        if not event.get("training_session_id"):
+            raise HTTPException(409, "This calendar event is not linked to a planned workout")
+        session = db.training_session(str(event["training_session_id"]))
+        if not session:
+            raise HTTPException(404, "Planned workout not found")
+        try:
+            with db.conn.transaction():
+                return db.start_training_plan_session(str(session["plan_id"]), str(session["id"]))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
 
 @app.patch("/calendar-events/{event_id}/")

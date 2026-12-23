@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { startOfDay, addDays, dateKey, isSameDay, monthGrid } from '@/lib/calendar'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
@@ -10,6 +11,8 @@ import { cn } from '@/lib/utils'
 import type { CalendarEvent } from '@/lib/api'
 import { useT, useLang } from '@/hooks/useUser'
 import { localeOf, weekdayShorts, type TextKey } from '@/i18n'
+import { api } from '@/lib/api'
+import { toast } from 'sonner'
 
 interface CalTexts {
   formatTime: (iso: string) => string
@@ -43,6 +46,8 @@ function makeTexts(locale: string, t: Record<TextKey, string>): CalTexts {
 }
 
 export function Calendar() {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const shouldReduceMotion = useReducedMotion()
   const t = useT()
   const lang = useLang()
@@ -51,6 +56,7 @@ export function Calendar() {
   const { data: events, isLoading } = useCalendarEvents()
   const cal = makeTexts(locale, t)
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null)
+  const startWorkout = useMutation({ mutationFn: (id: string) => api.calendar.startWorkout(id), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['fitness'] }); toast.success(lang === 'pt' ? 'Treino iniciado' : 'Workout started'); setDetailOpen(false); navigate('/fitness?tab=workouts') }, onError: () => toast.error(lang === 'pt' ? 'Não foi possível iniciar o treino' : 'Could not start this workout') })
   const [detailOpen, setDetailOpen] = useState(false)
   const [params, setParams] = useSearchParams()
   const target = params.get('entity')
@@ -373,6 +379,7 @@ export function Calendar() {
       <EventDetail
         event={selectedEvent}
         open={detailOpen}
+        onStartWorkout={() => selectedEvent && startWorkout.mutate(selectedEvent.id)}
         onEdit={() => { setEditingEvent(selectedEvent); setDetailOpen(false); setDialogOpen(true); if (target) setParams({}, { replace: true }) }}
         onClose={() => {
           setDetailOpen(false)

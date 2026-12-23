@@ -32,6 +32,7 @@ export interface Fields {
   fat_g?: number
   source?: string
   source_id?: string | null
+  training_session_id?: string | null
   age?: number | null
   height_cm?: number | null
   weight_kg?: number | null
@@ -161,7 +162,7 @@ export function parsePlan(raw: unknown): Plan {
 export function editableFields(kind: Kind, values: Fields): Fields {
   if (kind === 'note') return { content: values.content, is_pinned: values.is_pinned }
   if (kind === 'task') return { title: values.title, done: values.done, priority: values.priority, due_date: values.due_date }
-  if (kind === 'event') return { title: values.title, description: values.description, start_time: values.start_time, end_time: values.end_time, all_day: values.all_day, color: values.color }
+  if (kind === 'event') return { title: values.title, description: values.description, start_time: values.start_time, end_time: values.end_time, all_day: values.all_day, color: values.color, training_session_id: values.training_session_id }
   if (kind === 'meal') return { food_id: values.food_id, quantity_g: values.quantity_g, meal_type: values.meal_type, eaten_at: values.eaten_at }
   if (kind === 'meal_plan') return { title: values.title, start_date: values.start_date, end_date: values.end_date, source_document_id: values.source_document_id, meals: values.meals?.map(meal => ({ planned_date: meal.planned_date, meal_type: meal.meal_type, title: meal.title, items: meal.items.map(item => ({ food_id: item.food_id, quantity_g: item.quantity_g })) })) }
   if (kind === 'training_plan') return { title: values.title, objective: values.objective, starts_on: values.starts_on, duration_weeks: values.duration_weeks, sessions: values.sessions?.map(session => ({ week_number: session.week_number, weekday: session.weekday, title: session.title, estimated_minutes: session.estimated_minutes, exercises: session.exercises.map(exercise => ({ exercise_id: exercise.exercise_id, target_sets: exercise.target_sets, rep_min: exercise.rep_min, rep_max: exercise.rep_max, target_weight_kg: exercise.target_weight_kg, rest_seconds: exercise.rest_seconds })) })) }
