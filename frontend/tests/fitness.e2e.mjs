@@ -326,7 +326,7 @@ try {
   await page.getByRole('button', { name: 'Finish', exact: true }).click()
   assert.equal((await standaloneFinish).status(), 200)
   await page.getByRole('tab', { name: 'History' }).click()
-  await page.getByText('Completed', { exact: true }).last().waitFor()
+  await page.waitForFunction(() => [...document.querySelectorAll('span')].filter(el => el.textContent === 'Completed').length === 2)
   assert.equal(await page.getByText('Completed', { exact: true }).count(), 2, 'both completed workouts remain in training history')
 
   for (const [name, path, heading] of pages) {

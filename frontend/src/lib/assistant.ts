@@ -101,18 +101,22 @@ export interface Metrics {
   end: string
   daily: { label: string; value: number }[]
 }
-export const visualTypes = ['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form', 'nutrition_summary'] as const
+export const visualTypes = ['text', 'info_card', 'note_card', 'note_preview', 'document_preview', 'source_citation', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'available_slots', 'bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart', 'diagram', 'timeline', 'data_table', 'comparison_table', 'progress', 'kpi_card', 'workout_plan', 'meal_plan', 'shopping_list', 'form', 'quick_actions', 'nutrition_summary'] as const
 export type VisualType = typeof visualTypes[number]
 export interface VisualBlock {
   type: VisualType
   title: string
   text: string
   refs: EntityRef[]
+  source_ids?: number[]
   date?: string
   items: string[]
   columns: string[]
   rows: string[][]
   metrics?: Metrics
+  chart_series?: { name: string; points: { label: string; value: number }[] }[]
+  kpis?: { label: string; value: number; unit: string }[]
+  slot_options?: { start_time: string; end_time: string; timezone: string }[]
   calories_consumed?: number
   calories_target?: number
   protein_g?: number
@@ -144,9 +148,13 @@ export function parseBlocks(raw: unknown): (Block | null)[] {
   return raw.components.map((v: unknown) => {
     if (!object(v)) return null
     if ((v.type === 'confirmation' || v.type === 'action_result') && uuid(v.plan_id)) return v as unknown as PlanBlock
-    if (!visualTypes.includes(v.type as VisualType) || !string(v.title) || v.title.length > 200 || !string(v.text) || v.text.length > 4000 || !Array.isArray(v.refs) || v.refs.length > 50 || !v.refs.every(ref) || !strings(v.items) || v.items.length > 30 || v.items.some(item => item.length > 500) || !strings(v.columns) || v.columns.length > 8 || !Array.isArray(v.rows) || v.rows.length > 30 || !v.rows.every(row => strings(row) && row.length === (v.columns as string[]).length && row.every(cell => cell.length <= 500))) return null
+    if (!visualTypes.includes(v.type as VisualType) || !string(v.title) || v.title.length > 200 || !string(v.text) || v.text.length > 4000 || !Array.isArray(v.refs) || v.refs.length > 50 || !v.refs.every(ref) || !strings(v.items) || v.items.length > 30 || v.items.some(item => item.length > 500) || !strings(v.columns) || v.columns.length > 8 || !Array.isArray(v.rows) || v.rows.length > 30 || !v.rows.every(row => strings(row) && row.length === (v.columns as string[]).length && row.every(cell => cell.length <= 500)) || (v.source_ids != null && (!Array.isArray(v.source_ids) || v.source_ids.length > 10 || !v.source_ids.every(id => Number.isInteger(id) && id >= 0 && id <= 9)))) return null
     if (v.date != null && !dateOnly(v.date)) return null
-    if (['bar_chart', 'line_chart', 'pie_chart', 'progress'].includes(v.type as string) && !metric(v.metrics)) return null
+    const chart = ['bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart'].includes(v.type as string)
+    const chartSeries = Array.isArray(v.chart_series) && v.chart_series.length > 0 && v.chart_series.length <= 8 && v.chart_series.every(series => object(series) && string(series.name) && series.name.length <= 80 && Array.isArray(series.points) && series.points.length > 0 && series.points.length <= 90 && series.points.every(point => object(point) && string(point.label) && point.label.length <= 100 && typeof point.value === 'number' && Number.isFinite(point.value) && point.value >= 0 && point.value <= 100000000))
+    if (chart && !chartSeries && !metric(v.metrics)) return null
+    if (v.type === 'kpi_card' && (!Array.isArray(v.kpis) || v.kpis.length < 1 || v.kpis.length > 6 || !v.kpis.every(item => object(item) && string(item.label) && item.label.length <= 80 && typeof item.value === 'number' && Number.isFinite(item.value) && item.value >= 0 && string(item.unit) && item.unit.length <= 20))) return null
+    if (v.type === 'available_slots' && (!Array.isArray(v.slot_options) || v.slot_options.length < 1 || v.slot_options.length > 24 || !v.slot_options.every(slot => object(slot) && dateTime(slot.start_time) && dateTime(slot.end_time) && string(slot.timezone) && slot.timezone.length <= 80 && Date.parse(slot.end_time) > Date.parse(slot.start_time)))) return null
     if (v.type === 'nutrition_summary' && !['calories_consumed','calories_target','protein_g','protein_target_g','carbs_g','carbs_target_g','fat_g','fat_target_g'].every(key => typeof v[key] === 'number' && Number.isFinite(v[key]) && (v[key] as number) >= 0 && (v[key] as number) <= 100000)) return null
     return v as unknown as VisualBlock
   })

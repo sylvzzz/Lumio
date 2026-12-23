@@ -8,6 +8,7 @@ import { ChatSessions } from '@/components/assistant/ChatSessions'
 import { SourceRows } from '@/components/SourceRows'
 import { sourceFiles } from '@/lib/sources'
 import { TypingDots } from '@/components/TypingDots'
+import { ContextIndicator } from '@/components/assistant/ContextIndicator'
 
 export function Lumio() {
   const t = useT()
@@ -48,6 +49,7 @@ export function Lumio() {
   return (
     <div className="h-full lg:h-[calc(100dvh_-_4rem)] flex flex-col -mx-4 lg:-mx-10 lg:-my-8">
       <div className="px-4 pt-3 max-w-3xl w-full mx-auto"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} onNew={handleNewChat} disabled={sending} /></div>
+      <div className="max-w-3xl w-full mx-auto"><ContextIndicator session={currentSession?.id ?? messages.find(message => message.session)?.session ?? null} messageCount={messages.length} /></div>
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-6 lg:py-8">
         {messages.length === 0 ? (
           <div className="h-full flex items-center justify-center">

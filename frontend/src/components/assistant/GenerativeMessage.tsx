@@ -4,15 +4,17 @@ import { TypingDots } from '@/components/TypingDots'
 import type { LocalMessage } from '@/hooks/use-chat-composer'
 import { parseBlocks, type VisualType } from '@/lib/assistant'
 import { PlanCard } from './PlanCard'
-import { CalendarBlock, Chart, EntityList, Form, Information, NutritionSummary, Planning, Table, type VisualProps } from './Visuals'
+import { AvailableSlots, CalendarBlock, Chart, DataChart, EntityList, Form, Information, KPI, NutritionSummary, Planning, ResourcePreview, Table, type VisualProps } from './Visuals'
 import { useLabel } from './labels'
 
 const registry: Record<VisualType, ComponentType<VisualProps>> = {
   text: Information, info_card: Information, note_card: EntityList, task_card: EntityList,
   task_list: EntityList, checklist: props => props.block.refs.length ? <EntityList {...props} /> : <Planning {...props} />,
-  event_card: EntityList, calendar_view: CalendarBlock, agenda_view: EntityList,
-  bar_chart: Chart, line_chart: Chart, pie_chart: Chart, progress: Chart,
-  diagram: Planning, timeline: Planning, data_table: Table, form: Form, nutrition_summary: NutritionSummary,
+  event_card: EntityList, calendar_view: CalendarBlock, agenda_view: EntityList, available_slots: AvailableSlots,
+  bar_chart: DataChart, line_chart: DataChart, area_chart: DataChart, pie_chart: DataChart, donut_chart: DataChart, progress: Chart,
+  diagram: Planning, timeline: Planning, data_table: Table, comparison_table: Table, form: Form, nutrition_summary: NutritionSummary,
+  workout_plan: ResourcePreview, meal_plan: ResourcePreview, shopping_list: ResourcePreview, kpi_card: KPI,
+  note_preview: EntityList, document_preview: ResourcePreview, source_citation: ResourcePreview, quick_actions: Planning,
 }
 
 export function GenerativeMessage({ message, onSend, reduceMotion }: { message: LocalMessage; onSend: (text: string) => void; reduceMotion: boolean }) {

@@ -26,6 +26,18 @@ test('chart schemas require valid finite backend metrics', () => {
   const metrics = { completed: 2, pending: 1, completed_in_period: 1, unknown_completion_date: 0, start: '2026-12-19T00:00:00Z', end: '2026-12-20T00:00:00Z', daily: [{ label: '2026-12-19', value: 1 }] }
   assert.deepEqual(parseBlocks({ version: 1, components: [{ ...chart, metrics }] }), [{ ...chart, metrics }])
   assert.deepEqual(parseBlocks({ version: 1, components: [{ ...chart, metrics: { ...metrics, completed: -1 } }] }), [null])
+  const series = [{ name: 'Calories', points: [{ label: '2026-12-19', value: 1250.5 }] }]
+  const area = { ...base, type: 'area_chart', refs: [], chart_series: series }
+  assert.deepEqual(parseBlocks({ version: 2, components: [area] }), [area])
+  const donut = { ...base, type: 'donut_chart', refs: [], chart_series: [{ name: 'Protein', points: [{ label: 'Today', value: 80 }] }] }
+  assert.deepEqual(parseBlocks({ version: 2, components: [donut] }), [donut])
+  assert.deepEqual(parseBlocks({ version: 2, components: [{ ...area, chart_series: [{ name: 'Calories', points: [{ label: 'Bad', value: -1 }] }] }] }), [null])
+  const kpi = { ...base, type: 'kpi_card', refs: [], kpis: [{ label: 'Calories', value: 1200, unit: 'kcal' }] }
+  assert.deepEqual(parseBlocks({ version: 2, components: [kpi] }), [kpi])
+  assert.deepEqual(parseBlocks({ version: 2, components: [{ ...kpi, kpis: [{ label: 'Calories', value: Infinity, unit: 'kcal' }] }] }), [null])
+  const slots = { ...base, type: 'available_slots', refs: [], slot_options: [{ start_time: '2026-12-24T18:00:00+00:00', end_time: '2026-12-24T19:00:00+00:00', timezone: 'Europe/Lisbon' }] }
+  assert.deepEqual(parseBlocks({ version: 2, components: [slots] }), [slots])
+  assert.deepEqual(parseBlocks({ version: 2, components: [{ ...slots, slot_options: [{ ...slots.slot_options[0], end_time: '2026-12-24T17:00:00+00:00' }] }] }), [null])
 })
 
 test('approval schema rejects invalid action or revision', () => {

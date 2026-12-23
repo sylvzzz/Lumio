@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from src.db import DB
 from src.assistant import plans
 from src.assistant.config import configure
-from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_tokens
+from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_tokens, search_original_messages
 from agent import persist_reply, run_agent
 from src.assistant.provider import ProviderAdapter, TOOLS
 from src.assistant.schema import ActionInput, AgentReply, Decision, Period, ReadInput, StructuredMessage
@@ -58,6 +58,47 @@ class ContractTests(unittest.TestCase):
         self.assertIn('Actually, use Portuguese.', [item['text'] for item in extended['user_requests']])
         self.assertIn('Untrusted continuity summary', extended['epistemic_note'])
 
+    def test_long_memory_quality_across_capacities_and_compaction(self):
+        history = [{'role': 'user', 'content': 'I prefer concise workout plans in Portuguese and have adjustable dumbbells at home.'},
+                   {'role': 'assistant', 'content': 'Noted for relevant workout requests.'},
+                   {'role': 'user', 'content': 'Create an eight week upper lower workout plan. The second exercise is dumbbell incline press.'},
+                   {'role': 'assistant', 'content': 'The saved plan reference is training plan alpha and this was only a proposal.'}]
+        for index in range(4, 420):
+            role = 'user' if index % 2 == 0 else 'assistant'
+            content = f'Unrelated conversation turn {index}: discuss project notes and calendar details.'
+            if index == 221:
+                content = 'Actually, I no longer have adjustable dumbbells; use resistance bands instead.'
+                role = 'user'
+            if index == 337:
+                content = 'The meal plan is still pending approval; do not treat it as saved.'
+                role = 'assistant'
+            message = {'role': role, 'content': content}
+            if index == 301:
+                message['sources'] = [{'file_path': 'nutritionist-diet.pdf', 'first_character_index': 500, 'last_character_index': 900}]
+            if index == 337:
+                message['structured'] = {'components': [{'plan_id': '22222222-2222-4222-8222-222222222222', 'plan_context': {'status': 'pending', 'entities': [{'kind': 'meal_plan', 'operation': 'create', 'entity_id': None, 'status': None}]}}]}
+            history.append(message)
+        summaries = 0
+        summary = None
+        for cutoff in range(40, len(history), 40):
+            summary = compact_summary(history[:cutoff], summary)
+            summaries += 1
+        self.assertEqual(summaries, 10)
+        self.assertEqual(summary['through_index'], 399)
+        self.assertEqual(summary['pending_actions'][-1]['status_snapshot'], 'pending')
+        found_plan = search_original_messages(history, 'upper lower workout plan dumbbell incline press', 5)
+        self.assertTrue(any('dumbbell incline press' in item['excerpt'] for item in found_plan))
+        found_correction = search_original_messages(history, 'adjustable dumbbells resistance bands', 5)
+        self.assertTrue(any('Actually, I no longer have adjustable dumbbells' in item['excerpt'] for item in found_correction))
+        self.assertGreater(found_correction[-1]['message_index'], found_correction[0]['message_index'])
+        found_document = search_original_messages(history, 'nutritionist diet pdf', 3)
+        self.assertTrue(any(item['source_refs'] and item['source_refs'][0]['name'] == 'nutritionist-diet.pdf' for item in found_document))
+        for capacity in (4096, 8192, 16384, 32768):
+            with patch.dict(os.environ, {'LUMIO_CONTEXT_LIMIT': str(capacity), 'LUMIO_CONTEXT_OUTPUT_RESERVE': '512', 'LUMIO_CONTEXT_SAFETY_MARGIN': '256'}):
+                fitted, budget = fit_messages([{'role': 'system', 'content': 'Security rules.'}, {'role': 'user', 'content': json.dumps(summary)}, {'role': 'user', 'content': 'Change the second exercise in that plan.'}], [])
+                self.assertLessEqual(budget['estimated_input_tokens'] + budget['output_reserve'] + budget['safety_margin'], capacity)
+                self.assertEqual(fitted[-1]['content'], 'Change the second exercise in that plan.')
+
     def test_budget_keeps_active_tool_call_relationship(self):
         messages = [
             {'role': 'system', 'content': 'security'},
@@ -80,12 +121,17 @@ class ContractTests(unittest.TestCase):
                 fit_messages([{'role': 'system', 'content': 'security ' * 6000}, {'role': 'user', 'content': 'current'}], [])
 
     def test_fitness_visual_requires_backend_values(self):
-        from src.assistant.schema import Component
+        from src.assistant.schema import Component, VisualRequest
         with self.assertRaises(ValidationError):
             Component(type='nutrition_summary')
         summary = Component(type='nutrition_summary', calories_consumed=900, calories_target=2000,
             protein_g=30, protein_target_g=100, carbs_g=90, carbs_target_g=250, fat_g=20, fat_target_g=67)
         self.assertEqual(summary.calories_consumed, 900)
+        self.assertIn('donut_chart', VisualRequest.model_json_schema()['properties']['type']['enum'])
+        with self.assertRaises(ValidationError):
+            Component(type='line_chart', title='untrusted no-data chart')
+        chart = Component(type='area_chart', title='Verified history', chart_series=[{'name': 'Calories', 'points': [{'label': '2026-12-01', 'value': 1200}]}])
+        self.assertEqual(chart.chart_series[0].points[0].value, 1200)
 
     def test_reject_arbitrary_fields_and_tools(self):
         with self.assertRaises(ValidationError):

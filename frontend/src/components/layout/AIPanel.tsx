@@ -9,6 +9,7 @@ import { SourceRows } from '@/components/SourceRows'
 import { sourceFiles } from '@/lib/sources'
 import { TypingDots } from '@/components/TypingDots'
 import { useT } from '@/hooks/useUser'
+import { ContextIndicator } from '@/components/assistant/ContextIndicator'
 
 export function AIPanel() {
   const t = useT()
@@ -111,6 +112,7 @@ export function AIPanel() {
       </motion.div>
 
       <div className="px-4 pt-2"><ChatSessions sessions={sessions} selected={currentSession?.id} onSelect={selectSession} disabled={sending} /></div>
+      <ContextIndicator session={currentSession?.id ?? messages.find(message => message.session)?.session ?? null} messageCount={messages.length} />
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 lg:px-5 lg:py-5 space-y-4">
         {!currentSession && !isLoading && messages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-center px-4">

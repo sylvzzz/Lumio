@@ -442,6 +442,8 @@ export const api = {
   },
   chat: {
     sessions: () => fetchJSON<ChatSession[]>('/chat-sessions/'),
+    context: (session: string) => fetchJSON<{ estimated_tokens: number; context_limit: number; output_reserve: number; safety_margin: number; utilization: number; estimate_kind: string; summary_through_index: number }>(`/chat-sessions/${session}/context/`),
+    summarize: (session: string) => mutate<{ summary_through_index: number; preserved_messages: number; estimated_tokens: number; context_limit: number; utilization: number; estimate_kind: string }>(`/chat-sessions/${session}/summarize/`, 'POST', {}),
     createSession: (title?: string) => mutate<ChatSession>('/chat-sessions/', 'POST', { title: title ?? '' }),
     sendMessage: (session: string, content: string, timezone?: string) => mutate<ChatSendResponse>('/chat-messages/', 'POST', { session, content, role: 'user', timezone }),
     streamMessage: async (

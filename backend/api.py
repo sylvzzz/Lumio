@@ -26,6 +26,7 @@ from src.assistant.config import configure, model_for
 from src.assistant.context import fit_messages
 from src.assistant.provider import is_context_overflow
 from agent import run_agent, persist_reply
+from src.assistant.context import budget_for, compact_summary, estimate_tokens
 from src.assistant.schema import Decision, Proposal, Revision, UndoInput
 from src.assistant.tools import timezone_for
 from src.calendar_slots import as_aware, discover_slots, local_datetime
@@ -934,6 +935,36 @@ def get_chat_sessions(request: Request) -> list[dict]:
             }
         )
     return result
+
+
+@app.get('/chat-sessions/{chat_id}/context/')
+def get_chat_context(chat_id: str, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        chat = db.get_chat(chat_id)
+    if not chat:
+        raise HTTPException(404, 'chat_not_found')
+    limit, reserve, margin = budget_for()
+    messages = chat.get('messages', [])
+    estimated = estimate_tokens(messages)
+    return {'estimated_tokens': estimated, 'context_limit': limit, 'output_reserve': reserve,
+            'safety_margin': margin, 'utilization': min(1.0, estimated / max(1, limit - reserve - margin)),
+            'estimate_kind': 'conversation_history_estimate', 'summary_through_index': (chat.get('context_summary') or {}).get('through_index', -1)}
+
+
+@app.post('/chat-sessions/{chat_id}/summarize/')
+def summarize_chat_context(chat_id: str, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        chat = db.get_chat(chat_id)
+        if not chat:
+            raise HTTPException(404, 'chat_not_found')
+        summary = compact_summary(chat.get('messages', []), chat.get('context_summary'))
+        db.save_chat_context_summary(chat_id, summary)
+    limit, reserve, margin = budget_for()
+    estimated = estimate_tokens(chat.get('messages', []))
+    return {'summary_through_index': summary['through_index'], 'preserved_messages': len(chat.get('messages', [])),
+            'estimated_tokens': estimated, 'context_limit': limit, 'output_reserve': reserve,
+            'safety_margin': margin, 'utilization': min(1.0, estimated / max(1, limit - reserve - margin)),
+            'estimate_kind': 'conversation_history_estimate'}
 
 
 @app.post("/chat-sessions/")

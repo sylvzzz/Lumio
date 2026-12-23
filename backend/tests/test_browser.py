@@ -37,7 +37,14 @@ def scripted_turn(adapter, messages):
         return [call], '', {'tool_calls': [{'id': call['id'], 'type': 'function', 'function': {'name': call['name'], 'arguments': call['arguments']}}]}
     if 'productivity' in question:
         if messages[-1]['role'] == 'tool':
-            return test_turn({'text': 'Your current task totals.', 'components': [{'type': 'line_chart', 'title': 'Productivity trend'}, {'type': 'pie_chart', 'title': 'Task distribution'}]})
+            return test_turn({'text': 'Your current task totals.', 'components': [
+                {'type': 'line_chart', 'title': 'Productivity trend'},
+                {'type': 'pie_chart', 'title': 'Task distribution'},
+                {'type': 'area_chart', 'title': 'Activity over time'},
+                {'type': 'bar_chart', 'title': 'Daily workload'},
+                {'type': 'donut_chart', 'title': 'Task balance'},
+                {'type': 'kpi_card', 'title': 'Productivity statistics'},
+            ]})
         start = datetime.now(timezone.utc) - timedelta(days=7)
         end = datetime.now(timezone.utc) + timedelta(days=1)
         arguments = json.dumps({'start': start.isoformat(), 'end': end.isoformat()})

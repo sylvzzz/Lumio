@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { ArrowDown, CalendarDays, CheckCircle2, Circle, ExternalLink, Pencil, StickyNote } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useNotes } from '@/hooks/use-notes'
 import { useTasks } from '@/hooks/use-tasks'
 import { useCalendarEvents } from '@/hooks/use-calendar'
+import { api } from '@/lib/api'
 import { editableFields, type EntityRef, type Fields, type VisualBlock } from '@/lib/assistant'
 import { FieldEditor } from './EntityFields'
 import { CalendarPreview } from './CalendarPreview'
@@ -131,6 +133,74 @@ export function NutritionSummary({ block }: VisualProps) {
     </div>)}</div>
     <Link to="/fitness" className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{l('Abrir Nutrição', 'Open Nutrition')}</Link>
   </Section>
+}
+
+const chartColors = ['var(--accent)', 'var(--chart-2, #5b9b84)', 'var(--chart-3, #c48749)', 'var(--chart-4, #a375b5)']
+export function DataChart({ block }: VisualProps) {
+  const l = useLabel()
+  const data = block.chart_series ?? (block.metrics ? [{ name: l('Concluídas', 'Completed'), points: block.metrics.daily }] : [])
+  const all = data.flatMap(series => series.points)
+  const max = Math.max(1, ...all.map(point => point.value))
+  const pointsFor = (points: typeof data[number]['points']) => points.map((point, index) => ({
+    ...point,
+    x: points.length <= 1 ? 150 : 16 + index * 268 / (points.length - 1),
+    y: 108 - point.value / max * 90,
+  }))
+  if (!all.length) return null
+  if (block.type === 'pie_chart' || block.type === 'donut_chart') {
+    const values = data.map(series => series.points.at(-1)?.value ?? 0)
+    const sum = values.reduce((total, value) => total + value, 0) || 1
+    let start = 0
+    const stops = values.map((value, index) => {
+      const end = start + value / sum * 100
+      const stop = `${chartColors[index % chartColors.length]} ${start}% ${end}%`
+      start = end
+      return stop
+    }).join(', ')
+    return <Section title={block.title}><div className="flex flex-wrap items-center justify-center gap-5"><div role="img" aria-label={data.map((series, index) => `${series.name} ${values[index]}`).join(', ')} className={`size-32 rounded-full ${block.type === 'donut_chart' ? 'p-5' : ''}`} style={{ background: `conic-gradient(${stops})` }}>{block.type === 'donut_chart' && <div className="size-full rounded-full bg-card" />}</div><ul className="space-y-2 text-xs">{data.map((series, index) => <li key={series.name} className="flex items-center gap-2"><i className="size-2 rounded-full" style={{ background: chartColors[index % chartColors.length] }} />{series.name}: <strong className="tabular-nums">{values[index]}</strong></li>)}</ul></div></Section>
+  }
+  return <Section title={block.title}><div className="overflow-x-auto"><svg role="img" aria-label={`${block.title || l('Evolução de dados', 'Data trend')}: ${data.map(series => series.name).join(', ')}`} viewBox="0 0 300 130" className="w-full min-w-[250px] text-accent"><path d="M16 12V110H284" stroke="var(--border)" fill="none" />{data.map((series, seriesIndex) => {
+    const pts = pointsFor(series.points)
+    const coordinates = pts.map(point => `${point.x},${point.y}`).join(' ')
+    const area = `${pts[0].x},110 ${coordinates} ${pts.at(-1)?.x},110`
+    return <g key={series.name} style={{ color: chartColors[seriesIndex % chartColors.length] }}>
+      {block.type === 'bar_chart' ? pts.map(point => <g key={point.label}><rect x={point.x - Math.min(10, 110 / Math.max(1, pts.length))} y={point.y} width={Math.min(20, 220 / Math.max(1, pts.length))} height={110 - point.y} fill="currentColor" rx="2"><title>{series.name} · {point.label}: {point.value}</title></rect></g>) : <>{block.type === 'area_chart' && <polygon points={area} fill="currentColor" opacity=".12" />}<polyline points={coordinates} stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinejoin="round" />{pts.map(point => <circle key={point.label} cx={point.x} cy={point.y} r="3" fill="currentColor" tabIndex={0}><title>{series.name} · {point.label}: {point.value}</title></circle>)}</>}
+    </g>
+  })}</svg></div><div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">{data.map((series, index) => <span key={series.name} className="inline-flex items-center gap-1.5"><i className="size-2 rounded-full" style={{ background: chartColors[index % chartColors.length] }} />{series.name}</span>)}</div><div className="flex justify-between gap-2 text-[10px] text-muted-foreground"><span>{all[0]?.label}</span><span>{all.at(-1)?.label}</span></div></Section>
+}
+
+export function ResourcePreview({ block, onSend }: VisualProps) {
+  const l = useLabel()
+  const client = useQueryClient()
+  const mealRef = block.refs.find(ref => ref.kind === 'meal_plan')
+  const trainingRef = block.refs.find(ref => ref.kind === 'training_plan')
+  const shoppingRef = block.refs.find(ref => ref.kind === 'shopping_list')
+  const mealPlan = useQuery({ queryKey: ['fitness', 'meal-plan', mealRef?.id], queryFn: () => api.fitness.mealPlan(mealRef!.id), enabled: !!mealRef })
+  const trainingPlan = useQuery({ queryKey: ['fitness', 'training-plan', trainingRef?.id], queryFn: () => api.fitness.trainingPlan(trainingRef!.id), enabled: !!trainingRef })
+  const shoppingList = useQuery({ queryKey: ['fitness', 'shopping-list-detail', shoppingRef?.id], queryFn: () => api.fitness.shoppingListDetail(shoppingRef!.id), enabled: !!shoppingRef })
+  const toggleItem = useMutation({ mutationFn: ({ id, purchased }: { id: string; purchased: boolean }) => api.fitness.updateShoppingItem(id, { purchased }), onSuccess: () => { client.invalidateQueries({ queryKey: ['fitness', 'shopping-list-detail', shoppingRef?.id] }); client.invalidateQueries({ queryKey: ['fitness', 'shopping-list'] }) } })
+  const path = block.type === 'meal_plan' || block.type === 'shopping_list' ? '/fitness?section=nutrition' : block.type === 'workout_plan' ? '/fitness?section=workouts' : block.type === 'document_preview' ? '/documents' : block.type === 'source_citation' ? '/documents' : '/fitness'
+  return <Section title={block.title}><p className="text-sm whitespace-pre-wrap break-words">{block.text}</p>
+    {block.type === 'meal_plan' && mealPlan.data && <div className="space-y-2">{mealPlan.data.meals.slice(0, 14).map(meal => <details key={meal.id} className="rounded-lg bg-secondary/50 px-3 py-2"><summary className="cursor-pointer text-sm font-medium">{meal.planned_date} · {meal.title || meal.meal_type}</summary><ul className="mt-2 space-y-1 text-xs">{meal.items.map(item => <li key={item.id}>{item.food_name} · {item.quantity_g} g · {Math.round(item.calories)} kcal</li>)}</ul></details>)}</div>}
+    {block.type === 'workout_plan' && trainingPlan.data && <div className="space-y-2">{trainingPlan.data.sessions.slice(0, 20).map(session => <details key={session.id} className="rounded-lg bg-secondary/50 px-3 py-2"><summary className="cursor-pointer text-sm font-medium">{l('Semana', 'Week')} {session.week_number} · {session.title} · {session.estimated_minutes} min</summary><ol className="mt-2 space-y-1 text-xs">{session.exercises.map(exercise => <li key={exercise.id}>{exercise.name} · {exercise.target_sets} × {exercise.rep_min}–{exercise.rep_max}</li>)}</ol>{session.scheduled_start_time && <p className="mt-2 text-xs text-muted-foreground">{new Date(session.scheduled_start_time).toLocaleString()}</p>}</details>)}</div>}
+    {block.type === 'shopping_list' && shoppingList.data && <ul className="space-y-1">{shoppingList.data.items.slice(0, 30).map(item => <li key={item.id} className="flex min-h-10 items-center gap-2 rounded-lg bg-secondary/50 px-3 py-1.5"><input type="checkbox" aria-label={`${l('Comprado', 'Purchased')}: ${item.food_name}`} checked={item.purchased} disabled={toggleItem.isPending} onChange={event => toggleItem.mutate({ id: item.id, purchased: event.target.checked })} className="size-4 accent-accent" /><span className={`min-w-0 flex-1 text-sm ${item.purchased ? 'text-muted-foreground line-through' : ''}`}>{item.food_name}</span>{item.quantity_g != null && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{item.quantity_g} g</span>}</li>)}</ul>}
+    {block.type === 'shopping_list' && toggleItem.isError && <p role="alert" className="text-xs text-destructive">{l('Não foi possível atualizar o item.', 'Could not update item.')}</p>}
+    {block.items.length > 0 && <ul className="space-y-1.5 text-sm">{block.items.map((item, index) => <li key={`${index}-${item}`} className="rounded-lg bg-secondary/60 px-3 py-2">{item}</li>)}</ul>}{block.refs.length > 0 && !mealRef && !trainingRef && !shoppingRef && <EntityList block={{ ...block, type: 'task_list' }} chat="" onSend={onSend} />}{block.type === 'quick_actions' && block.items.map(item => <Button key={item} variant="outline" size="sm" className="mr-2 mb-1" onClick={() => onSend(item)}>{item}</Button>)}<Link to={path} className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{l('Abrir no Lumio', 'Open in Lumio')}</Link></Section>
+}
+
+export function KPI({ block }: VisualProps) {
+  const l = useLabel()
+  return <Section title={block.title || l('Resumo', 'Summary')}><p className="text-xs text-muted-foreground">{block.text}</p><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">{(block.kpis ?? []).map(item => <div key={item.label} className="min-w-0 rounded-lg bg-secondary/60 p-2"><p className="text-[10px] text-muted-foreground">{item.label}</p><strong className="text-lg tabular-nums">{Number(item.value.toFixed(1))}</strong><span className="ml-1 text-[10px] text-muted-foreground">{item.unit}</span></div>)}</div></Section>
+}
+
+export function AvailableSlots({ block, onSend }: VisualProps) {
+  const l = useLabel()
+  return <Section title={block.title || l('Horários disponíveis', 'Available times')}><p className="text-xs text-muted-foreground">{block.text}</p><div className="space-y-1.5">{(block.slot_options ?? []).map(slot => {
+    const start = new Date(slot.start_time)
+    const end = new Date(slot.end_time)
+    const formatter = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: slot.timezone })
+    return <Button key={slot.start_time} type="button" variant="outline" className="h-auto min-h-11 w-full justify-between gap-3 whitespace-normal py-2 text-left" onClick={() => onSend(`${l('Agenda um treino para', 'Schedule a workout for')} ${slot.start_time} ${l('na zona horária', 'in timezone')} ${slot.timezone}`)}><span>{formatter.format(start)} – {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZone: slot.timezone }).format(end)}</span><span className="shrink-0 text-xs text-accent">{l('Escolher', 'Choose')}</span></Button>
+  })}</div></Section>
 }
 
 export function Information({ block }: VisualProps) {

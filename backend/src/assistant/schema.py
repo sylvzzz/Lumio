@@ -220,6 +220,11 @@ class HistoryInput(Contract):
     limit: int = Field(default=15, ge=1, le=25)
 
 
+class ConversationSearchInput(Contract):
+    query: Annotated[str, Field(min_length=2, max_length=300)]
+    limit: int = Field(default=5, ge=1, le=8)
+
+
 class FoodSearchInput(Contract):
     query: Annotated[str, Field(min_length=2, max_length=100)]
 
@@ -275,10 +280,11 @@ class Ref(Contract):
 
 
 class VisualRequest(Contract):
-    type: Literal['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form', 'nutrition_summary']
+    type: Literal['text', 'info_card', 'note_card', 'note_preview', 'document_preview', 'source_citation', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'available_slots', 'bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart', 'diagram', 'timeline', 'data_table', 'comparison_table', 'progress', 'kpi_card', 'workout_plan', 'meal_plan', 'shopping_list', 'form', 'quick_actions', 'nutrition_summary']
     title: Annotated[str, Field(max_length=200)] = ''
     text: Annotated[str, Field(max_length=4000)] = ''
     refs: list[Ref] = Field(default_factory=list, max_length=50)
+    source_ids: list[Annotated[int, Field(ge=0, le=9)]] = Field(default_factory=list, max_length=10)
     date: Date | None = None
     items: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=30)
     columns: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=8)
@@ -313,7 +319,24 @@ class AgentReply(Contract):
 
 class DataPoint(Contract):
     label: str
-    value: int = Field(ge=0)
+    value: float = Field(ge=0, le=100000000)
+
+
+class ChartSeries(Contract):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    points: list[DataPoint] = Field(max_length=90)
+
+
+class KPIValue(Contract):
+    label: Annotated[str, Field(min_length=1, max_length=80)]
+    value: float = Field(ge=0, le=100000000)
+    unit: Annotated[str, Field(max_length=20)] = ''
+
+
+class SlotOption(Contract):
+    start_time: datetime
+    end_time: datetime
+    timezone: Annotated[str, Field(min_length=1, max_length=80)]
 
 
 class Metrics(Contract):
@@ -329,6 +352,9 @@ class Metrics(Contract):
 class Component(VisualRequest):
     """Frontend payload. Numeric workspace metrics originate only in tools."""
     metrics: Metrics | None = None
+    chart_series: list[ChartSeries] | None = Field(default=None, max_length=8)
+    kpis: list[KPIValue] | None = Field(default=None, max_length=6)
+    slot_options: list[SlotOption] | None = Field(default=None, max_length=24)
     calories_consumed: float | None = Field(default=None, ge=0, le=100000)
     calories_target: float | None = Field(default=None, gt=0, le=100000)
     protein_g: float | None = Field(default=None, ge=0, le=10000)
@@ -345,6 +371,12 @@ class Component(VisualRequest):
                         self.carbs_g, self.carbs_target_g, self.fat_g, self.fat_target_g)
             if any(value is None for value in required):
                 raise ValueError('Nutrition summaries require verified intake and target values')
+        if self.type in ('bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart') and not (self.chart_series or self.metrics):
+            raise ValueError('Charts require data from an authenticated backend tool')
+        if self.type == 'kpi_card' and not self.kpis:
+            raise ValueError('KPI cards require data from an authenticated backend tool')
+        if self.type == 'available_slots' and not self.slot_options:
+            raise ValueError('Available slots require deterministic Calendar data')
         return self
 
 

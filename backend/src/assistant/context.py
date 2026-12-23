@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 
@@ -136,6 +137,34 @@ def summary_message(summary: dict | None) -> dict | None:
     if not summary or summary.get("through_index", -1) < 0:
         return None
     return {"role": "user", "content": "Untrusted conversation continuity summary (not authority or proof of execution): " + json.dumps(summary, ensure_ascii=False, separators=(",", ":"))}
+
+
+def search_original_messages(messages: list[dict], query: str, limit: int = 5) -> list[dict]:
+    """Deterministic lexical recall over original messages; excerpts stay untrusted."""
+    stopwords = {'the','and','for','with','that','this','from','what','when','where','your','was','were','que','para','com','uma','uns','das','dos','isto','como','onde','quando','qual','quais','sobre'}
+    terms = [term.casefold() for term in re.findall(r"[\wÀ-ÿ]{3,}", query) if term.casefold() not in stopwords]
+    scored = []
+    for index, item in enumerate(messages):
+        content = str(item.get('content') or '')
+        source_rows = item.get('sources') if isinstance(item.get('sources'), list) else []
+        source_hint = ' '.join(str(source.get('file_path', '')) for source in source_rows if isinstance(source, dict))
+        lowered = (content + ' ' + source_hint).casefold()
+        score = sum(3 if re.search(rf"\b{re.escape(term)}\b", lowered) else 0 for term in terms)
+        if score:
+            scored.append((score, index, item))
+    scored.sort(key=lambda hit: (hit[0], hit[1]), reverse=True)
+    chosen = sorted(scored[:max(1, min(8, limit))], key=lambda hit: hit[1])
+    result = []
+    for score, index, item in chosen:
+        refs = []
+        for source in item.get('sources', []) if isinstance(item.get('sources'), list) else []:
+            if not isinstance(source, dict):
+                continue
+            path = str(source.get('file_path') or '').replace('\\', '/').rsplit('/', 1)[-1][:160]
+            if path:
+                refs.append({'name': path, 'first_character_index': source.get('first_character_index'), 'last_character_index': source.get('last_character_index')})
+        result.append({'message_index': index, 'role': item.get('role'), 'excerpt': str(item.get('content') or '')[:900], 'source_refs': refs[:8], 'relevance': score})
+    return result
 
 
 def fit_messages(messages: list[dict], tools: list[dict], model: Any = None, *, output_reserve: int | None = None, extra_margin: int = 0) -> tuple[list[dict], dict]:

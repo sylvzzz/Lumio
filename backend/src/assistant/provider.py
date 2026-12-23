@@ -5,9 +5,9 @@ import time
 from openai import BadRequestError, UnprocessableEntityError
 
 from .context import budget_for
-from .schema import AgentReply, ExerciseSearchInput, FoodSearchInput, HistoryInput, MealPlansInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput, WorkoutSlotSearchInput
+from .schema import AgentReply, ConversationSearchInput, ExerciseSearchInput, FoodSearchInput, HistoryInput, MealPlansInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput, WorkoutSlotSearchInput
 
-TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'find_workout_slots': WorkoutSlotSearchInput, 'conversation_history': HistoryInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'get_training_plans': HistoryInput, 'get_training_plan': MealPlansInput, 'submit_response': AgentReply}
+TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'find_workout_slots': WorkoutSlotSearchInput, 'conversation_history': HistoryInput, 'search_conversation': ConversationSearchInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'get_training_plans': HistoryInput, 'get_training_plan': MealPlansInput, 'submit_response': AgentReply}
 
 
 class ContextOverflowError(ValueError):
@@ -23,6 +23,7 @@ def is_context_overflow(exc):
 DESCRIPTIONS = {
     'search_workspace': 'Search authenticated workspace records. Use IDs from previous turns or query/paginate to disambiguate. Calendar ranges are half-open.',
     'conversation_history': 'Read earlier messages in the current conversation in chronological pages for summaries and references.',
+    'search_conversation': 'Search original messages in this authenticated conversation for a specific older reference, correction, preference, plan or unfinished request. Returns brief excerpts with message indexes; verify referenced resources against current database state.',
     'availability': 'Calculate free time windows and overlapping events for an explicit period (up to 31 days).',
     'find_workout_slots': 'Deterministically find calendar-free workout slots for explicit dates, duration, preferred weekdays, and local time windows. Use this before proposing workout scheduling; never infer free times from general availability summaries.',
     'productivity': 'Calculate real task totals, last completion dates and daily completions for an explicit period.',
