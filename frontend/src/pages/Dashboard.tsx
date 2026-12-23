@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { Calendar, CheckSquare, FileText, StickyNote } from 'lucide-react'
+import { Calendar, CheckSquare, EyeOff, FileText, StickyNote } from 'lucide-react'
 import { api, type CalendarEvent, type Task, type Note, type Document } from '@/lib/api'
 import { Link } from 'react-router-dom'
 import { useT, useLang } from '@/hooks/useUser'
 import { localeOf, weekdayShorts } from '@/i18n'
+
+const localDay = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
 
 export function Dashboard() {
   const t = useT()
@@ -16,6 +19,18 @@ export function Dashboard() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [notes, setNotes] = useState<Note[]>([])
   const [documents, setDocuments] = useState<Document[]>([])
+  const [fitnessHidden, setFitnessHidden] = useState(() => localStorage.getItem('lumio-dashboard-fitness-hidden') === 'true')
+  const fitnessDay = localDay()
+  const fitness = useQuery({ queryKey: ['fitness', 'day', fitnessDay], queryFn: () => api.fitness.day(fitnessDay), enabled: !fitnessHidden, staleTime: 60_000 })
+
+  const hideFitness = () => {
+    localStorage.setItem('lumio-dashboard-fitness-hidden', 'true')
+    setFitnessHidden(true)
+  }
+  const showFitness = () => {
+    localStorage.removeItem('lumio-dashboard-fitness-hidden')
+    setFitnessHidden(false)
+  }
 
   useEffect(() => {
     api.calendar.list().then(setEvents).catch(() => {})
@@ -166,6 +181,22 @@ export function Dashboard() {
           </div>
         </motion.div>
       </div>
+
+      {!fitnessHidden && <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mt-4 rounded-2xl border border-border/50 bg-card px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <Link to="/fitness" className="text-sm font-medium hover:text-accent">{lang === 'pt' ? 'Fitness hoje' : 'Fitness today'}</Link>
+            {fitness.isLoading ? <p className="mt-1 text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : fitness.isError ? <p role="status" className="mt-1 text-xs text-muted-foreground">{lang === 'pt' ? 'Resumo indisponível.' : 'Summary unavailable.'}</p> : fitness.data && <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+              {fitness.data.totals.calories.toLocaleString(locale)} kcal {lang === 'pt' ? 'registadas' : 'logged'}
+              {fitness.data.goals.calories !== null && ` · ${fitness.data.goals.calories.toLocaleString(locale)} kcal ${lang === 'pt' ? 'objetivo' : 'target'}`}
+              {fitness.data.goals.protein_g !== null && ` · ${Math.round(fitness.data.totals.protein_g)} / ${fitness.data.goals.protein_g} g ${lang === 'pt' ? 'proteína' : 'protein'}`}
+            </p>}
+          </div>
+          <Link to="/fitness" className="min-h-10 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-foreground hover:opacity-90">{lang === 'pt' ? 'Abrir Fitness' : 'Open Fitness'}</Link>
+          <button aria-label={lang === 'pt' ? 'Ocultar resumo Fitness' : 'Hide Fitness summary'} onClick={hideFitness} className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><EyeOff className="size-4" /></button>
+        </div>
+      </motion.section>}
+      {fitnessHidden && <button onClick={showFitness} className="mt-3 min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{lang === 'pt' ? 'Mostrar resumo Fitness' : 'Show Fitness summary'}</button>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
         <motion.div
