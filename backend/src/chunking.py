@@ -10,9 +10,10 @@ from langchain_text_splitters import (
 from pypdf import PdfReader
 
 from .models import MinimalSource
+from .paths import DATA_ROOT
 
-RAW_DIR = "data/raw/vllm-0.10.1"
-FILES_DIR = "data/files"
+RAW_DIR = DATA_ROOT / "raw/vllm-0.10.1"
+FILES_DIR = DATA_ROOT / "files"
 
 
 def pdf_to_text_file(file_path: Path) -> str:

@@ -24,6 +24,7 @@ from .models import (
     UnansweredQuestion,
     AnsweredQuestion
 )
+from .paths import DATA_ROOT
 from .qwen import Model
 
 MIN_CHUNK_SIZE = 100
@@ -61,12 +62,12 @@ class RAG:
         self._engine: Model | None = None
         self._engine_lock = threading.Lock()
         scope = user_id or "global"
-        self.chunks_file = f"data/processed/{scope}/index.json"
-        self._index_dir = f"data/processed/{scope}/bm25"
+        self.chunks_file = str(DATA_ROOT / "processed" / scope / "index.json")
+        self._index_dir = str(DATA_ROOT / "processed" / scope / "bm25")
         if user_id:
-            self._dirs = (f"data/files/{user_id}", "data/shared")
+            self._dirs = (str(DATA_ROOT / "files" / user_id), str(DATA_ROOT / "shared"))
         else:
-            self._dirs = (RAW_DIR, FILES_DIR)
+            self._dirs = (str(RAW_DIR), str(FILES_DIR))
 
     def index(self, max_chunk_size: int = 2000) -> None:
         """Chunk this instance's directories and build its index.

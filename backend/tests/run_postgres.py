@@ -14,6 +14,7 @@ BIN = Path(subprocess.check_output(['pg_config', '--bindir'], text=True).strip()
 
 with tempfile.TemporaryDirectory(prefix='lumio-agent-test-') as tmp:
     data = Path(tmp) / 'data'
+    app_data = Path(tmp) / 'lumio-data'
     port = '55439'
     subprocess.run([BIN / 'initdb', '-D', data, '-A', 'trust', '--no-locale', '-E', 'UTF8'], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([BIN / 'pg_ctl', '-D', data, '-l', Path(tmp) / 'log', '-o', f"-h '' -k {tmp} -p {port}", '-w', 'start'], check=True)
@@ -30,8 +31,9 @@ with tempfile.TemporaryDirectory(prefix='lumio-agent-test-') as tmp:
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/007_workout_templates.sql'], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/008_meal_planning.sql'], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/009_training_programs.sql'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(psql + ['-f', ROOT / 'database/migrations/010_calendar_training_links.sql'], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(psql + ['-c', 'CREATE ROLE lumio_agent_test LOGIN; GRANT USAGE ON SCHEMA public TO lumio_agent_test; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lumio_agent_test; GRANT EXECUTE ON FUNCTION lumio_login(TEXT, TEXT), lumio_register(TEXT, TEXT, TEXT), lumio_get_credentials(TEXT), lumio_set_password(TEXT, TEXT) TO lumio_agent_test;'], check=True, stdout=subprocess.DEVNULL)
-        env = {**os.environ, 'LUMIO_TEST_DATABASE_URL': f'host={tmp} port={port} dbname=postgres user=lumio_agent_test'}
+        env = {**os.environ, 'LUMIO_TEST_DATABASE_URL': f'host={tmp} port={port} dbname=postgres user=lumio_agent_test', 'LUMIO_DATA_DIR': str(app_data)}
         result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v'], cwd=ROOT / 'backend', env=env)
     finally:
         subprocess.run([BIN / 'pg_ctl', '-D', data, '-m', 'fast', '-w', 'stop'], check=True)
