@@ -41,6 +41,8 @@ def entity(db, kind, entity_id, lock=False):
         return db.workout_template(entity_id, lock=lock)
     if kind == 'meal_plan':
         return db.meal_plan(entity_id, lock=lock)
+    if kind == 'shopping_list':
+        return db.get_shopping_list(entity_id)
     if kind == 'training_plan':
         return db.training_plan(entity_id, lock=lock)
     table, cols, _ = ENTITIES[kind]
@@ -57,6 +59,10 @@ def writable(kind, row):
                 'source_document_id': str(row['source_document_id']) if row.get('source_document_id') else None,
                 'meals': [{'planned_date': str(meal['planned_date']), 'meal_type': meal['meal_type'], 'title': meal['title'],
                            'items': [{'food_id': str(item['food_id']), 'quantity_g': float(item['quantity_g'])} for item in meal['items']]} for meal in row['meals']]}
+    if kind == 'shopping_list':
+        return {'title':row['title'],'start_date':str(row['start_date']),'end_date':str(row['end_date']),
+                'plan_id':str(row['plan_id']) if row.get('plan_id') else None,'save_note':bool(row.get('save_note',row.get('note_id'))),
+                'shopping_items':[{'food_id':str(item['food_id']) if item.get('food_id') else None,'food_name':item['food_name'],'source':item['source'],'source_id':item.get('source_id'),'quantity_g':float(item['quantity_g']) if item.get('quantity_g') is not None else None} for item in row.get('items',row.get('shopping_items',[]))]}
     if kind == 'training_plan':
         return {'title': row['title'], 'objective': row['objective'], 'starts_on': str(row['starts_on']), 'duration_weeks': row['duration_weeks'],
                 'sessions': [{'week_number': session['week_number'], 'weekday': session['weekday'], 'title': session['title'], 'estimated_minutes': session['estimated_minutes'],
@@ -182,6 +188,19 @@ def prepare_fields(db, action: ActionInput, before: dict | None, zone):
         fields = {} if before is None else writable('meal_plan', before)
         fields.update(action.fields)
         return prepare_meal_plan(db, fields)
+    if action.kind == 'shopping_list':
+        from datetime import date
+        fields = dict(action.fields)
+        start, end = date.fromisoformat(fields['start_date']), date.fromisoformat(fields['end_date'])
+        if end < start or (end - start).days > 90:
+            raise ValueError('Shopping list range must be within 90 days')
+        if fields.get('plan_id') and not db.meal_plan(str(fields['plan_id'])):
+            raise ValueError('Shopping list source plan is not available')
+        fields['plan_id'] = str(fields['plan_id']) if fields.get('plan_id') else None
+        fields['title'] = fields['title'].strip()
+        aggregate = db.shopping_list(start.isoformat(),end.isoformat(),[fields['plan_id']] if fields['plan_id'] else None)
+        fields['shopping_items'] = [{'food_id':str(item['food_id']) if item.get('food_id') else None,'food_name':item['food_name'],'source':item['source'],'source_id':item.get('source_id'),'quantity_g':float(item['quantity_g']) if item.get('quantity_g') is not None else None} for item in aggregate]
+        return fields
     if action.kind == 'training_plan':
         from src.fitness import prepare_training_plan
         fields = {} if before is None else writable('training_plan', before)
@@ -241,6 +260,9 @@ def apply(db, kind, entity_id, before, after):
         if kind == 'meal_plan':
             db.delete_meal_plan(entity_id)
             return None
+        if kind == 'shopping_list':
+            db.delete_shopping_list(entity_id)
+            return None
         if kind == 'training_plan':
             db.delete_training_plan(entity_id)
             return None
@@ -272,6 +294,8 @@ def apply(db, kind, entity_id, before, after):
             return db.save_workout_template(after['title'], after['exercise_ids'])
         if kind == 'meal_plan':
             return db.save_meal_plan(after['title'], after['start_date'], after['end_date'], after['meals'], after.get('source_document_id'))
+        if kind == 'shopping_list':
+            return db.create_shopping_list(after['title'],after['start_date'],after['end_date'],after.get('plan_id'),after.get('save_note',False))
         if kind == 'training_plan':
             return db.save_training_plan(after['title'],after['objective'],after['starts_on'],after['duration_weeks'],after['sessions'])
         return getattr(db, f'create_{kind}')(**after)

@@ -347,6 +347,7 @@ class DB:
                 planned = self.fetch_one("INSERT INTO planned_meals(user_id,plan_id,planned_date,meal_type,title,position) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id", [self.user_id,header["id"],meal["planned_date"],meal["meal_type"],meal["title"],meal["position"]])
                 for item in meal["items"]:
                     self.execute("INSERT INTO planned_meal_items(user_id,planned_meal_id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,planned["id"],item["food_id"],item["food_name"],item["source"],item.get("source_id"),item["quantity_g"],item["calories_per_100g"],item["protein_per_100g"],item["carbs_per_100g"],item["fat_per_100g"],item["position"]])
+            self.refresh_shopping_lists_for_plan(str(header["id"]))
             return self.meal_plan(header["id"])
 
     def duplicate_meal_plan(self, plan_id: str, title: str | None = None) -> dict:
@@ -371,8 +372,150 @@ class DB:
     def shopping_list(self, start_date: str, end_date: str, plan_ids: list[str] | None = None) -> list[dict]:
         return self.fetch_all("SELECT i.food_id,i.food_name,i.source,i.source_id,ROUND(SUM(i.quantity_g),2) AS quantity_g,COUNT(DISTINCT m.id) AS meal_uses FROM planned_meal_items i JOIN planned_meals m ON m.id=i.planned_meal_id JOIN meal_plans p ON p.id=m.plan_id WHERE m.planned_date >= %s AND m.planned_date <= %s AND (%s::uuid[] IS NULL OR p.id=ANY(%s::uuid[])) GROUP BY i.food_id,i.food_name,i.source,i.source_id ORDER BY i.food_name,i.food_id", [start_date,end_date,plan_ids,plan_ids])
 
+    def create_shopping_list(self, title: str, start_date: str, end_date: str, plan_id: str | None = None, save_note: bool = False) -> dict:
+        if plan_id and not self.meal_plan(plan_id):
+            raise ValueError("Meal plan not found")
+        with self.conn.transaction():
+            saved = self.fetch_one("INSERT INTO nutrition_shopping_lists(user_id,plan_id,title,start_date,end_date) VALUES(%s,%s,%s,%s,%s) ON CONFLICT (user_id,plan_id,start_date,end_date) WHERE plan_id IS NOT NULL DO UPDATE SET title=EXCLUDED.title,updated_at=NOW() RETURNING id", [self.user_id,plan_id,title,start_date,end_date])
+            if not self.fetch_one("SELECT 1 AS found FROM nutrition_shopping_items WHERE list_id=%s LIMIT 1",[saved["id"]]):
+                for position, item in enumerate(self.shopping_list(start_date,end_date,[plan_id] if plan_id else None)):
+                    self.execute("INSERT INTO nutrition_shopping_items(user_id,list_id,food_id,food_name,source,source_id,quantity_g,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,saved["id"],item["food_id"],item["food_name"],item["source"],item["source_id"],item["quantity_g"],position])
+            if save_note:
+                self.ensure_shopping_note(saved["id"])
+            return self.get_shopping_list(saved["id"])
+
+    def find_shopping_list(self, plan_id: str, start_date: str, end_date: str) -> dict | None:
+        row = self.fetch_one("SELECT id FROM nutrition_shopping_lists WHERE plan_id=%s AND start_date=%s AND end_date=%s",[plan_id,start_date,end_date])
+        return self.get_shopping_list(row["id"]) if row else None
+
+    def get_shopping_list(self, list_id: str) -> dict | None:
+        result = self.fetch_one("SELECT id,plan_id,note_id,note_synced_content,title,start_date,end_date,created_at,updated_at FROM nutrition_shopping_lists WHERE id=%s", [list_id])
+        if result:
+            result["items"] = self.fetch_all("SELECT id,food_id,food_name,source,source_id,quantity_g,purchased,manually_added,position FROM nutrition_shopping_items WHERE list_id=%s AND NOT excluded ORDER BY position,id", [list_id])
+        return result
+
+    def refresh_shopping_list(self, list_id: str) -> dict:
+        with self.conn.transaction():
+            current = self.fetch_one("SELECT id,plan_id,start_date,end_date FROM nutrition_shopping_lists WHERE id=%s FOR UPDATE", [list_id])
+            if not current:
+                raise ValueError("Shopping list not found")
+            aggregate = self.shopping_list(current["start_date"],current["end_date"],[str(current["plan_id"])] if current["plan_id"] else None)
+            old = self.fetch_all("SELECT id,food_id,source,source_id,purchased,excluded FROM nutrition_shopping_items WHERE list_id=%s AND NOT manually_added FOR UPDATE", [list_id])
+            old_by_key = {(str(row["food_id"]) if row["food_id"] else None,row["source"],row["source_id"]): row for row in old}
+            new_keys = {(str(item["food_id"]),item["source"],item["source_id"]) for item in aggregate}
+            for key, row in old_by_key.items():
+                if key not in new_keys:
+                    self.execute("DELETE FROM nutrition_shopping_items WHERE id=%s", [row["id"]])
+            for position, item in enumerate(aggregate):
+                key = (str(item["food_id"]),item["source"],item["source_id"])
+                existing = old_by_key.get(key)
+                if existing:
+                    if existing["excluded"]:
+                        continue
+                    self.execute("UPDATE nutrition_shopping_items SET food_name=%s,quantity_g=%s,position=%s WHERE id=%s", [item["food_name"],item["quantity_g"],position,existing["id"]])
+                else:
+                    self.execute("INSERT INTO nutrition_shopping_items(user_id,list_id,food_id,food_name,source,source_id,quantity_g,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,list_id,item["food_id"],item["food_name"],item["source"],item["source_id"],item["quantity_g"],position])
+            self.execute("UPDATE nutrition_shopping_lists SET updated_at=NOW() WHERE id=%s", [list_id])
+            return self.get_shopping_list(list_id)
+
+    def refresh_shopping_lists_for_plan(self, plan_id: str) -> None:
+        lists = self.fetch_all("SELECT id FROM nutrition_shopping_lists WHERE plan_id=%s",[plan_id])
+        for item in lists:
+            self.refresh_shopping_list(item["id"])
+            self.sync_shopping_note(item["id"])
+
+    def update_shopping_item(self, item_id: str, purchased: bool | None = None, food_name: str | None = None, quantity_g: float | None = None) -> dict | None:
+        fields = {key:value for key,value in {"purchased":purchased,"food_name":food_name,"quantity_g":quantity_g}.items() if value is not None}
+        item = self._update("nutrition_shopping_items",item_id,fields,{"purchased","food_name","quantity_g"},"id,list_id,food_id,food_name,source,source_id,quantity_g,purchased,manually_added,position")
+        if item:
+            self.execute("UPDATE nutrition_shopping_lists SET updated_at=NOW() WHERE id=%s", [item["list_id"]])
+        return item
+
+    def add_shopping_item(self, list_id: str, food_name: str, quantity_g: float | None = None) -> dict:
+        current = self.get_shopping_list(list_id)
+        if not current:
+            raise ValueError("Shopping list not found")
+        item = self.fetch_one("INSERT INTO nutrition_shopping_items(user_id,list_id,food_name,quantity_g,manually_added,position) VALUES(%s,%s,%s,%s,TRUE,%s) RETURNING id,food_id,food_name,source,source_id,quantity_g,purchased,manually_added,position", [self.user_id,list_id,food_name,quantity_g,len(current["items"])])
+        self.execute("UPDATE nutrition_shopping_lists SET updated_at=NOW() WHERE id=%s", [list_id])
+        return item
+
+    def delete_shopping_item(self, item_id: str) -> None:
+        self.execute("UPDATE nutrition_shopping_items SET excluded=TRUE WHERE id=%s AND NOT manually_added", [item_id])
+        self.execute("DELETE FROM nutrition_shopping_items WHERE id=%s AND manually_added", [item_id])
+
+    def link_shopping_note(self, list_id: str, note_id: str, synced_content: str) -> dict | None:
+        if not self.fetch_one("SELECT id FROM notes WHERE id=%s", [note_id]):
+            return None
+        return self.fetch_one("UPDATE nutrition_shopping_lists SET note_id=%s,note_synced_content=%s,updated_at=NOW() WHERE id=%s RETURNING id,plan_id,note_id,title,start_date,end_date,created_at,updated_at", [note_id,synced_content,list_id])
+
+    def ensure_shopping_note(self, list_id: str) -> dict | None:
+        shopping = self.get_shopping_list(list_id)
+        if not shopping:
+            return None
+        if shopping.get("note_id"):
+            self.sync_shopping_note(list_id)
+            return self.fetch_one(f"SELECT {self._NOTE_COLS} FROM notes WHERE id=%s",[shopping["note_id"]])
+        from .fitness import shopping_list_text
+        content = shopping_list_text(shopping["items"],shopping["title"],shopping["start_date"],shopping["end_date"])
+        note = self.create_note(content)
+        self.link_shopping_note(list_id,note["id"],content)
+        return note
+
+    def delete_shopping_list(self, list_id: str) -> None:
+        shopping = self.get_shopping_list(list_id)
+        if not shopping:
+            return
+        if shopping.get("note_id"):
+            from .fitness import shopping_list_text
+            note = self.fetch_one(f"SELECT {self._NOTE_COLS} FROM notes WHERE id=%s",[shopping["note_id"]])
+            expected = shopping_list_text(shopping["items"],shopping["title"],shopping["start_date"],shopping["end_date"])
+            if note and shopping.get("note_synced_content") is not None and note["content"] == shopping["note_synced_content"]:
+                self.delete_note(shopping["note_id"])
+        self.execute("DELETE FROM nutrition_shopping_lists WHERE id=%s",[list_id])
+
+    def sync_shopping_note(self, list_id: str) -> dict | None:
+        shopping = self.get_shopping_list(list_id)
+        if not shopping:
+            return None
+        if not shopping.get("note_id"):
+            return shopping
+        from .fitness import shopping_list_text
+        content = shopping_list_text(shopping["items"],shopping["title"],shopping["start_date"],shopping["end_date"])
+        note = self.fetch_one(f"SELECT {self._NOTE_COLS} FROM notes WHERE id=%s",[shopping["note_id"]])
+        if not note:
+            self.execute("UPDATE nutrition_shopping_lists SET note_id=NULL,note_synced_content=NULL WHERE id=%s",[list_id])
+            return shopping
+        previous = shopping.get("note_synced_content")
+        if previous is None:
+            if note["content"] == content:
+                self.execute("UPDATE nutrition_shopping_lists SET note_synced_content=%s WHERE id=%s",[content,list_id])
+            return shopping
+        if note["content"] == previous:
+            self.update_note(shopping["note_id"],content=content)
+            self.execute("UPDATE nutrition_shopping_lists SET note_synced_content=%s WHERE id=%s",[content,list_id])
+        return shopping
+
     def planned_meal_item(self, item_id: str) -> dict | None:
         return self.fetch_one("SELECT i.id,i.food_id,i.food_name,i.source,i.source_id,i.quantity_g,i.calories_per_100g,i.protein_per_100g,i.carbs_per_100g,i.fat_per_100g,m.planned_date,m.meal_type,m.id AS planned_meal_id FROM planned_meal_items i JOIN planned_meals m ON m.id=i.planned_meal_id WHERE i.id=%s", [item_id])
+
+    def update_planned_meal_item(self, item_id: str, quantity_g: float | None = None, food_id: str | None = None) -> dict | None:
+        item = self.planned_meal_item(item_id)
+        if not item:
+            return None
+        food = self.get_fitness_food(food_id) if food_id else None
+        if food_id and not food:
+            raise ValueError("Meal plan contains an unavailable verified food")
+        self.fetch_one("UPDATE planned_meal_items SET quantity_g=%s,food_id=%s,food_name=%s,source=%s,source_id=%s,calories_per_100g=%s,protein_per_100g=%s,carbs_per_100g=%s,fat_per_100g=%s WHERE id=%s RETURNING id", [quantity_g if quantity_g is not None else item["quantity_g"],food["id"] if food else item["food_id"],food["name"] if food else item["food_name"],food["source"] if food else item["source"],food["source_id"] if food else item["source_id"],food["calories"] if food else item["calories_per_100g"],food["protein_g"] if food else item["protein_per_100g"],food["carbs_g"] if food else item["carbs_per_100g"],food["fat_g"] if food else item["fat_per_100g"],item_id])
+        return self.meal_plan(self.fetch_one("SELECT plan_id FROM planned_meals WHERE id=%s",[item["planned_meal_id"]])["plan_id"])
+
+    def update_planned_meal(self, meal_id: str, fields: dict) -> dict | None:
+        allowed = {key:value for key,value in fields.items() if key in {"planned_date","meal_type","title"} and value is not None}
+        if not allowed:
+            return self.fetch_one("SELECT id,plan_id,planned_date,meal_type,title,position FROM planned_meals WHERE id=%s",[meal_id])
+        return self._update("planned_meals",meal_id,allowed,{"planned_date","meal_type","title"},"id,plan_id,planned_date,meal_type,title,position")
+
+    def delete_planned_meal(self, meal_id: str) -> None:
+        self.execute("DELETE FROM planned_meals WHERE id=%s",[meal_id])
 
     def consume_planned_meal(self, planned_meal_id: str, quantities: dict[str, float] | None = None, eaten_at: datetime | None = None) -> list[dict]:
         meal = self.fetch_one("SELECT id,planned_date,meal_type FROM planned_meals WHERE id=%s", [planned_meal_id])

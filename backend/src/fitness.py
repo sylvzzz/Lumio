@@ -4,6 +4,7 @@ import math
 import os
 import threading
 import time
+import unicodedata
 from datetime import date
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -97,38 +98,43 @@ def shopping_list_text(items: list[dict], title: str, start_date: str, end_date:
     if not items:
         lines.append("- No ingredients in this date range")
     for item in items:
-        grams = float(item["quantity_g"])
-        amount = f"{grams:g} g"
+        grams = item.get("quantity_g")
+        amount = f"{float(grams):g} g" if grams is not None else "quantity to choose"
         attribution = f" ({item['source']})" if item.get("source") else ""
-        lines.append(f"- [ ] {item['food_name']} — {amount}{attribution}")
+        check = "x" if item.get("purchased") else " "
+        lines.append(f"- [{check}] {item['food_name']} — {amount}{attribution}")
     lines.extend(["", "Quantities for the selected planned meals. Verify package sizes while shopping."])
     return "\n".join(lines)
 
 
 def search_open_food_facts(query: str, limit: int = 12) -> list[dict]:
-    cache_key = f"{query.strip().casefold()}:{min(max(limit, 1), 20)}"
+    normalized_query = " ".join(query.split())
+    cache_key = f"{_search_key(normalized_query)}:{min(max(limit, 1), 20)}"
     now = time.monotonic()
     with _search_lock:
         cached = _search_cache.get(cache_key)
         if cached and now - cached[0] < 900:
             return [dict(food) for food in cached[1]]
-    params = urlencode({"search_terms": query, "search_simple": "1", "action": "process", "json": "1", "lc": "pt",
+    params = urlencode({"search_terms": normalized_query, "search_simple": "1", "action": "process", "json": "1", "lc": "pt",
                         "page_size": min(max(limit, 1), 20), "fields": "code,product_name,product_name_pt,product_name_en,nutriments,serving_size"})
     request = Request("https://world.openfoodfacts.org/cgi/search.pl?" + params,
                       headers={"User-Agent": "Lumio/1.0 (fitness nutrition)", "Accept": "application/json"})
     with urlopen(request, timeout=5) as response:
         payload = json.loads(response.read(2_000_000))
     foods = []
+    seen_codes = set()
     for product in payload.get("products", []):
         n = product.get("nutriments") or {}
         name = product.get("product_name_pt") or product.get("product_name") or product.get("product_name_en")
-        if not name or n.get("energy-kcal_100g") is None:
+        code = str(product.get("code") or "")
+        if not name or not code or code in seen_codes or n.get("energy-kcal_100g") is None:
             continue
         try:
-            values = {"calories": float(n["energy-kcal_100g"]),
-                      "protein_g": float(n.get("proteins_100g", 0) or 0),
-                      "carbs_g": float(n.get("carbohydrates_100g", 0) or 0),
-                      "fat_g": float(n.get("fat_100g", 0) or 0)}
+            raw_values = {"calories": n.get("energy-kcal_100g"), "protein_g": n.get("proteins_100g"),
+                          "carbs_g": n.get("carbohydrates_100g"), "fat_g": n.get("fat_100g")}
+            if any(value is None for value in raw_values.values()):
+                continue
+            values = {key: float(value) for key, value in raw_values.items()}
             if any(not math.isfinite(v) or v < 0 for v in values.values()):
                 continue
             if values["calories"] > 1000 or any(values[key] > 100 for key in ("protein_g", "carbs_g", "fat_g")):
@@ -137,8 +143,9 @@ def search_open_food_facts(query: str, limit: int = 12) -> list[dict]:
                 continue
         except (TypeError, ValueError):
             continue
-        code = str(product.get("code") or "")
+        seen_codes.add(code)
         foods.append({"id": code, "source_id": code, "source": "open_food_facts", "name": name[:200], "serving_size": str(product.get("serving_size") or ""), **values})
+    foods.sort(key=lambda food: (_search_key(normalized_query) not in _search_key(food["name"]), food["name"].casefold()))
     foods = foods[:limit]
     with _search_lock:
         if len(_search_cache) >= 128:
@@ -146,6 +153,10 @@ def search_open_food_facts(query: str, limit: int = 12) -> list[dict]:
             _search_cache.pop(oldest, None)
         _search_cache[cache_key] = (time.monotonic(), foods)
     return [dict(food) for food in foods]
+
+
+def _search_key(value: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(char))
 
 
 def search_usda_fdc(query: str, limit: int = 8) -> list[dict]:

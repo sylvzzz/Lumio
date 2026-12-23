@@ -121,6 +121,12 @@ class MealUpdate(BaseModel):
     meal_type: str | None = Field(default=None, pattern=r"^(breakfast|lunch|dinner|snack)$")
     food_name: str | None = Field(default=None, min_length=1, max_length=200)
     quantity_g: float | None = Field(default=None, gt=0, le=20000)
+    eaten_at: datetime | None = None
+
+
+class RepeatMealInput(BaseModel):
+    eaten_at: datetime | None = None
+    meal_type: str | None = Field(default=None, pattern=r"^(breakfast|lunch|dinner|snack)$")
 
 
 class PlannedItemInput(BaseModel):
@@ -151,6 +157,41 @@ class ConsumePlannedMealInput(BaseModel):
         if any(not math.isfinite(value) or value <= 0 or value > 20000 for value in self.quantities.values()):
             raise ValueError("Invalid planned food quantity")
         return self
+
+
+class ShoppingListInput(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    start_date: date
+    end_date: date
+    plan_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def range_valid(self):
+        if self.end_date < self.start_date or (self.end_date - self.start_date).days > 90:
+            raise ValueError("Date range must be within 90 days")
+        return self
+
+
+class ShoppingItemInput(BaseModel):
+    food_name: str = Field(min_length=1, max_length=200)
+    quantity_g: float | None = Field(default=None, gt=0, le=20000)
+
+
+class ShoppingItemUpdate(BaseModel):
+    purchased: bool | None = None
+    food_name: str | None = Field(default=None, min_length=1, max_length=200)
+    quantity_g: float | None = Field(default=None, gt=0, le=20000)
+
+
+class PlannedItemUpdate(BaseModel):
+    quantity_g: float | None = Field(default=None, gt=0, le=20000)
+    food_id: UUID | None = None
+
+
+class PlannedMealUpdate(BaseModel):
+    planned_date: date | None = None
+    meal_type: str | None = Field(default=None, pattern=r"^(breakfast|lunch|dinner|snack)$")
+    title: str | None = Field(default=None, max_length=160)
 
 
 class TrainingPlanExerciseInput(BaseModel):
@@ -1428,6 +1469,10 @@ def update_fitness_meal(meal_id: str, request: Request, body: MealUpdate) -> dic
     except ValueError as exc:
         raise HTTPException(404, "Meal not found") from exc
     changes = body.model_dump(exclude_unset=True)
+    if changes.get("eaten_at") and changes["eaten_at"].tzinfo is None:
+        changes["eaten_at"] = changes["eaten_at"].replace(tzinfo=_fitness_zone()).astimezone(timezone.utc)
+    elif changes.get("eaten_at"):
+        changes["eaten_at"] = changes["eaten_at"].astimezone(timezone.utc)
     with DB(_uid(request)) as db:
         current = db.get_meal(meal_id)
         if current is None:
@@ -1440,7 +1485,7 @@ def update_fitness_meal(meal_id: str, request: Request, body: MealUpdate) -> dic
 
 
 @app.post("/fitness/meals/{meal_id}/repeat/")
-def repeat_fitness_meal(meal_id: str, request: Request) -> dict:
+def repeat_fitness_meal(meal_id: str, request: Request, body: RepeatMealInput = RepeatMealInput()) -> dict:
     try:
         UUID(meal_id)
     except ValueError as exc:
@@ -1449,7 +1494,10 @@ def repeat_fitness_meal(meal_id: str, request: Request) -> dict:
         previous = db.get_meal(meal_id)
         if previous is None:
             raise HTTPException(404, "Meal not found")
-        return db.create_meal({**previous, "eaten_at": datetime.now(_fitness_zone()).astimezone(timezone.utc)})
+        eaten_at = body.eaten_at or datetime.now(_fitness_zone())
+        if eaten_at.tzinfo is None:
+            eaten_at = eaten_at.replace(tzinfo=_fitness_zone())
+        return db.create_meal({**previous, "eaten_at": eaten_at.astimezone(timezone.utc), "meal_type": body.meal_type or previous["meal_type"]})
 
 
 @app.delete("/fitness/meals/{meal_id}/")
@@ -1526,6 +1574,81 @@ def fitness_shopping_list(request: Request, start: date, end: date, plan_id: UUI
         return db.shopping_list(start.isoformat(), end.isoformat(), [str(plan_id)] if plan_id else None)
 
 
+@app.post("/fitness/shopping-lists/")
+def create_fitness_shopping_list(request: Request, body: ShoppingListInput) -> dict:
+    with DB(_uid(request)) as db:
+        try:
+            return db.create_shopping_list(body.title.strip(),body.start_date.isoformat(),body.end_date.isoformat(),str(body.plan_id) if body.plan_id else None)
+        except ValueError as exc:
+            raise HTTPException(404,"Meal plan not found") from exc
+
+
+@app.get("/fitness/shopping-lists/")
+def find_fitness_shopping_list(request: Request, plan_id: UUID, start: date, end: date) -> dict | None:
+    with DB(_uid(request)) as db:
+        return db.find_shopping_list(str(plan_id),start.isoformat(),end.isoformat())
+
+
+@app.get("/fitness/shopping-lists/{list_id}/")
+def get_fitness_shopping_list(list_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        result = db.get_shopping_list(str(list_id))
+        if not result:
+            raise HTTPException(404,"Shopping list not found")
+        return result
+
+
+@app.post("/fitness/shopping-lists/{list_id}/refresh/")
+def refresh_fitness_shopping_list(list_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        try:
+            return db.refresh_shopping_list(str(list_id))
+        except ValueError as exc:
+            raise HTTPException(404,"Shopping list not found") from exc
+
+
+@app.post("/fitness/shopping-lists/{list_id}/note/")
+def open_fitness_shopping_note(list_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        shopping = db.get_shopping_list(str(list_id))
+        if not shopping:
+            raise HTTPException(404,"Shopping list not found")
+        note = db.ensure_shopping_note(str(list_id))
+        return {"note":note,"shopping_list":db.get_shopping_list(str(list_id))}
+
+
+@app.post("/fitness/shopping-lists/{list_id}/items/")
+def add_fitness_shopping_item(list_id: UUID, request: Request, body: ShoppingItemInput) -> dict:
+    with DB(_uid(request)) as db:
+        try:
+            result = db.add_shopping_item(str(list_id),body.food_name.strip(),body.quantity_g)
+            db.sync_shopping_note(str(list_id))
+            return result
+        except ValueError as exc:
+            raise HTTPException(404,"Shopping list not found") from exc
+
+
+@app.patch("/fitness/shopping-list-items/{item_id}/")
+def update_fitness_shopping_item(item_id: UUID, request: Request, body: ShoppingItemUpdate) -> dict:
+    with DB(_uid(request)) as db:
+        item = db.update_shopping_item(str(item_id),**body.model_dump())
+        if not item:
+            raise HTTPException(404,"Shopping item not found")
+        db.sync_shopping_note(item["list_id"])
+        return item
+
+
+@app.delete("/fitness/shopping-list-items/{item_id}/")
+def delete_fitness_shopping_item(item_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        item = db.fetch_one("SELECT list_id FROM nutrition_shopping_items WHERE id=%s",[str(item_id)])
+        if not item:
+            raise HTTPException(404,"Shopping item not found")
+        db.delete_shopping_item(str(item_id))
+        db.sync_shopping_note(item["list_id"])
+        return {}
+
+
 @app.post("/fitness/planned-meals/{planned_meal_id}/consume/")
 def consume_fitness_planned_meal(planned_meal_id: UUID, request: Request, body: ConsumePlannedMealInput) -> list[dict]:
     with DB(_uid(request)) as db:
@@ -1534,6 +1657,45 @@ def consume_fitness_planned_meal(planned_meal_id: UUID, request: Request, body: 
                 return db.consume_planned_meal(str(planned_meal_id), {str(key): value for key, value in body.quantities.items()}, datetime.now(_fitness_zone()).astimezone(timezone.utc))
         except ValueError as exc:
             raise HTTPException(404, "Planned meal not found") from exc
+
+
+@app.patch("/fitness/planned-meals/{planned_meal_id}/")
+def update_fitness_planned_meal(planned_meal_id: UUID, request: Request, body: PlannedMealUpdate) -> dict:
+    with DB(_uid(request)) as db:
+        current = db.fetch_one("SELECT m.plan_id,p.start_date,p.end_date FROM planned_meals m JOIN meal_plans p ON p.id=m.plan_id WHERE m.id=%s",[str(planned_meal_id)])
+        if not current:
+            raise HTTPException(404,"Planned meal not found")
+        values = body.model_dump(exclude_unset=True,mode="json")
+        target = values.get("planned_date")
+        if target and not current["start_date"] <= target <= current["end_date"]:
+            raise HTTPException(422,"Meal date must remain within the plan")
+        meal = db.update_planned_meal(str(planned_meal_id),values)
+        db.refresh_shopping_lists_for_plan(str(current["plan_id"]))
+        return db.meal_plan(str(current["plan_id"]))
+
+
+@app.delete("/fitness/planned-meals/{planned_meal_id}/")
+def delete_fitness_planned_meal(planned_meal_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        current = db.fetch_one("SELECT plan_id FROM planned_meals WHERE id=%s",[str(planned_meal_id)])
+        if not current:
+            raise HTTPException(404,"Planned meal not found")
+        db.delete_planned_meal(str(planned_meal_id))
+        db.refresh_shopping_lists_for_plan(str(current["plan_id"]))
+        return {}
+
+
+@app.patch("/fitness/planned-meal-items/{item_id}/")
+def update_fitness_planned_item(item_id: UUID, request: Request, body: PlannedItemUpdate) -> dict:
+    with DB(_uid(request)) as db:
+        try:
+            result = db.update_planned_meal_item(str(item_id),**body.model_dump(exclude_unset=True,mode="json"))
+            if not result:
+                raise HTTPException(404,"Planned food not found")
+            db.refresh_shopping_lists_for_plan(str(result["id"]))
+            return result
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
 
 
 @app.get("/fitness/workouts/")

@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory(prefix='lumio-agent-test-') as tmp:
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/009_training_programs.sql'], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/010_calendar_training_links.sql'], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/011_calendar_workout_history.sql'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(psql + ['-f', ROOT / 'database/migrations/012_nutrition_shopping_lists.sql'], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(psql + ['-c', 'CREATE ROLE lumio_agent_test LOGIN; GRANT USAGE ON SCHEMA public TO lumio_agent_test; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lumio_agent_test; GRANT EXECUTE ON FUNCTION lumio_login(TEXT, TEXT), lumio_register(TEXT, TEXT, TEXT), lumio_get_credentials(TEXT), lumio_set_password(TEXT, TEXT) TO lumio_agent_test;'], check=True, stdout=subprocess.DEVNULL)
         env = {**os.environ, 'LUMIO_TEST_DATABASE_URL': f'host={tmp} port={port} dbname=postgres user=lumio_agent_test', 'LUMIO_DATA_DIR': str(app_data)}
         result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v'], cwd=ROOT / 'backend', env=env)

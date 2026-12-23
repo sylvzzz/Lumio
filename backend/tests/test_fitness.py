@@ -21,6 +21,10 @@ class FitnessDomainTests(unittest.TestCase):
             "energy-kcal_100g": 100, "proteins_100g": 3, "carbohydrates_100g": 10, "fat_100g": 2}}
             for i in range(3)]
         products.append({"code": "bad", "product_name": "Incomplete", "nutriments": {}})
+        products.append({"code": "missing-macro", "product_name": "Macro missing", "nutriments": {
+            "energy-kcal_100g": 100, "proteins_100g": 3, "carbohydrates_100g": 10}})
+        products.append({"code": "0", "product_name": "Duplicate", "nutriments": {
+            "energy-kcal_100g": 100, "proteins_100g": 3, "carbohydrates_100g": 10, "fat_100g": 2}})
         payload = json.dumps({"products": products}).encode()
 
         class Response:

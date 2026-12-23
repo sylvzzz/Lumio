@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Kind = Literal['note', 'task', 'event', 'meal', 'meal_plan', 'training_plan', 'nutrition_goals', 'fitness_profile', 'workout_template']
+Kind = Literal['note', 'task', 'event', 'meal', 'meal_plan', 'shopping_list', 'training_plan', 'nutrition_goals', 'fitness_profile', 'workout_template']
 Text = Annotated[str, Field(max_length=20000)]
 Title = Annotated[str, Field(min_length=1, max_length=500)]
 
@@ -76,6 +76,14 @@ class MealPlanFields(Contract):
     meals: list[PlannedMealFields] | None = Field(default=None, max_length=100)
 
 
+class ShoppingListFields(Contract):
+    title: Title | None = None
+    start_date: Date | None = None
+    end_date: Date | None = None
+    plan_id: UUID | None = None
+    save_note: bool = False
+
+
 class TrainingExerciseFields(Contract):
     exercise_id: UUID
     target_sets: int = Field(ge=1, le=10)
@@ -136,12 +144,12 @@ class WorkoutTemplateFields(Contract):
     exercise_names: list[str] = Field(default_factory=list, max_length=30)
 
 
-FIELD_MODELS = {'note': NoteFields, 'task': TaskFields, 'event': EventFields, 'meal': MealFields, 'meal_plan': MealPlanFields, 'training_plan': TrainingPlanFields, 'nutrition_goals': NutritionGoalsFields, 'fitness_profile': FitnessProfileFields, 'workout_template': WorkoutTemplateFields}
+FIELD_MODELS = {'note': NoteFields, 'task': TaskFields, 'event': EventFields, 'meal': MealFields, 'meal_plan': MealPlanFields, 'shopping_list': ShoppingListFields, 'training_plan': TrainingPlanFields, 'nutrition_goals': NutritionGoalsFields, 'fitness_profile': FitnessProfileFields, 'workout_template': WorkoutTemplateFields}
 DEFAULT_FIELDS = {
     'note': {'content': '', 'is_pinned': False},
     'task': {'title': '', 'done': False, 'priority': 'normal', 'due_date': None},
     'event': {'title': '', 'description': '', 'all_day': False, 'color': '#0071e3'},
-    'meal': {}, 'meal_plan': {}, 'training_plan': {}, 'nutrition_goals': {}, 'fitness_profile': {}, 'workout_template': {},
+    'meal': {}, 'meal_plan': {}, 'shopping_list': {}, 'training_plan': {}, 'nutrition_goals': {}, 'fitness_profile': {}, 'workout_template': {},
 }
 
 
@@ -170,6 +178,10 @@ class ActionInput(Contract):
                 raise ValueError('Meal actions only accept verified food, quantity, type and date')
         if self.kind == 'meal_plan' and self.operation != 'delete' and not {'title','start_date','end_date','meals'} <= set(self.fields):
             raise ValueError('Meal plans require title, date range and planned meals')
+        if self.kind == 'shopping_list' and self.operation not in ('create','delete'):
+            raise ValueError('Shopping lists support create or delete operations')
+        if self.kind == 'shopping_list' and self.operation == 'create' and not {'title','start_date','end_date'} <= set(self.fields):
+            raise ValueError('Shopping lists require a title and date range')
         if self.kind == 'training_plan' and self.operation != 'delete' and not {'title','objective','starts_on','duration_weeks','sessions'} <= set(self.fields):
             raise ValueError('Training plans require an objective, start date, duration and sessions')
         if self.kind in ('nutrition_goals', 'fitness_profile') and (self.operation != 'update' or not self.fields):
@@ -183,6 +195,8 @@ class ActionInput(Contract):
         nullable = {'due_date', 'age', 'height_cm', 'weight_kg', 'activity_level', 'training_experience', 'preferred_workout_minutes'} if self.kind == 'fitness_profile' else {'due_date'}
         if self.kind == 'meal_plan':
             nullable.add('source_document_id')
+        if self.kind == 'shopping_list':
+            nullable.add('plan_id')
         if self.kind == 'training_plan':
             nullable.add('target_weight_kg')
         if any(value is None and key not in nullable for key, value in self.fields.items()):

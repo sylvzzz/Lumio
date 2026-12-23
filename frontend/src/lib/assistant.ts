@@ -1,4 +1,4 @@
-export type Kind = 'note' | 'task' | 'event' | 'meal' | 'meal_plan' | 'training_plan' | 'nutrition_goals' | 'fitness_profile' | 'workout_template'
+export type Kind = 'note' | 'task' | 'event' | 'meal' | 'meal_plan' | 'shopping_list' | 'training_plan' | 'nutrition_goals' | 'fitness_profile' | 'workout_template'
 export interface PlannedItem { id?: string; food_id: string; food_name?: string; quantity_g: number; source?: string; source_id?: string | null; calories_per_100g?: number; protein_per_100g?: number; carbs_per_100g?: number; fat_per_100g?: number }
 export interface PlannedMealFields { id?: string; planned_date: string; meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'; title: string; items: PlannedItem[] }
 export interface TrainingExerciseFields { exercise_id: string; target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number; name?: string; muscle_group?: string }
@@ -32,6 +32,9 @@ export interface Fields {
   fat_g?: number
   source?: string
   source_id?: string | null
+  plan_id?: string | null
+  save_note?: boolean
+  shopping_items?: { food_id: string | null; food_name: string; source: string; source_id?: string | null; quantity_g: number | null }[]
   training_session_id?: string | null
   age?: number | null
   height_cm?: number | null
@@ -118,7 +121,7 @@ type Obj = Record<string, unknown>
 const object = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v)
 const string = (v: unknown): v is string => typeof v === 'string'
 const uuid = (v: unknown): v is string => string(v) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
-const kind = (v: unknown): v is Kind => ['note', 'task', 'event', 'meal', 'meal_plan', 'training_plan', 'nutrition_goals', 'fitness_profile', 'workout_template'].includes(v as string)
+const kind = (v: unknown): v is Kind => ['note', 'task', 'event', 'meal', 'meal_plan', 'shopping_list', 'training_plan', 'nutrition_goals', 'fitness_profile', 'workout_template'].includes(v as string)
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const dateTime = (v: unknown): v is string => string(v) && Number.isFinite(Date.parse(v))
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(string)
@@ -165,6 +168,7 @@ export function editableFields(kind: Kind, values: Fields): Fields {
   if (kind === 'event') return { title: values.title, description: values.description, start_time: values.start_time, end_time: values.end_time, all_day: values.all_day, color: values.color, training_session_id: values.training_session_id }
   if (kind === 'meal') return { food_id: values.food_id, quantity_g: values.quantity_g, meal_type: values.meal_type, eaten_at: values.eaten_at }
   if (kind === 'meal_plan') return { title: values.title, start_date: values.start_date, end_date: values.end_date, source_document_id: values.source_document_id, meals: values.meals?.map(meal => ({ planned_date: meal.planned_date, meal_type: meal.meal_type, title: meal.title, items: meal.items.map(item => ({ food_id: item.food_id, quantity_g: item.quantity_g })) })) }
+  if (kind === 'shopping_list') return { title: values.title, start_date: values.start_date, end_date: values.end_date, plan_id: values.plan_id, save_note: values.save_note }
   if (kind === 'training_plan') return { title: values.title, objective: values.objective, starts_on: values.starts_on, duration_weeks: values.duration_weeks, sessions: values.sessions?.map(session => ({ week_number: session.week_number, weekday: session.weekday, title: session.title, estimated_minutes: session.estimated_minutes, exercises: session.exercises.map(exercise => ({ exercise_id: exercise.exercise_id, target_sets: exercise.target_sets, rep_min: exercise.rep_min, rep_max: exercise.rep_max, target_weight_kg: exercise.target_weight_kg, rest_seconds: exercise.rest_seconds })) })) }
   if (kind === 'nutrition_goals') return { calories: values.calories, protein_g: values.protein_g, carbs_g: values.carbs_g, fat_g: values.fat_g }
   if (kind === 'workout_template') return { title: values.title, exercise_ids: values.exercise_ids }

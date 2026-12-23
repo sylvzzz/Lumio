@@ -236,10 +236,44 @@ class ApiTests(unittest.TestCase):
         duplicate = self.client.post(f"/api/fitness/meal-plans/{plan['id']}/duplicate/")
         self.assertEqual(duplicate.status_code, 200, duplicate.text)
         self.assertNotEqual(duplicate.json()['id'], plan['id'])
+
+        shopping_list = self.client.post('/api/fitness/shopping-lists/', json={'title': 'Compras semanais', 'start_date': plan_start, 'end_date': plan_end, 'plan_id': plan['id']})
+        self.assertEqual(shopping_list.status_code, 200, shopping_list.text)
+        shopping_id = shopping_list.json()['id']
+        self.assertEqual(len(shopping_list.json()['items']), 2)
+        rice_item = next(item for item in shopping_list.json()['items'] if item['food_name'] == 'Ovos')
+        unwanted_item = next(item for item in shopping_list.json()['items'] if item['food_name'] == 'Banana')
+        checked = self.client.patch(f"/api/fitness/shopping-list-items/{rice_item['id']}/", json={'purchased': True})
+        self.assertEqual(checked.status_code, 200, checked.text)
+        self.assertEqual(self.client.delete(f"/api/fitness/shopping-list-items/{unwanted_item['id']}/").status_code, 200)
+        changed_quantity = self.client.patch(f"/api/fitness/planned-meal-items/{planned_meal['items'][0]['id']}/", json={'quantity_g': 90})
+        self.assertEqual(changed_quantity.status_code, 200, changed_quantity.text)
+        refreshed = self.client.get(f"/api/fitness/shopping-lists/{shopping_id}/").json()
+        self.assertEqual([item['food_name'] for item in refreshed['items']], ['Ovos'])
+        preserved = next(item for item in refreshed['items'] if item['food_name'] == 'Ovos')
+        self.assertTrue(preserved['purchased'])
+        self.assertEqual(float(preserved['quantity_g']), 90)
+        note_result = self.client.post(f"/api/fitness/shopping-lists/{shopping_id}/note/")
+        self.assertEqual(note_result.status_code, 200, note_result.text)
+        self.assertIn('- [x] Ovos — 90 g', note_result.json()['note']['content'])
+        self.assertEqual(self.client.post(f"/api/fitness/shopping-lists/{shopping_id}/note/").json()['note']['id'], note_result.json()['note']['id'])
+        manual_item = self.client.post(f"/api/fitness/shopping-lists/{shopping_id}/items/", json={'food_name': 'Azeite'})
+        self.assertEqual(manual_item.status_code, 200, manual_item.text)
+        linked_note = next(note for note in self.client.get('/api/notes/').json() if note['id'] == note_result.json()['note']['id'])
+        self.assertIn('- [ ] Azeite — quantity to choose (manual)', linked_note['content'])
+        edited_note = self.client.patch(f"/api/notes/{linked_note['id']}/", json={'content': linked_note['content'] + '\nManual note from user', 'is_pinned': False})
+        self.assertEqual(edited_note.status_code, 200, edited_note.text)
+        self.assertEqual(self.client.patch(f"/api/fitness/planned-meal-items/{planned_meal['items'][0]['id']}/", json={'quantity_g': 95}).status_code, 200)
+        preserved_note = next(note for note in self.client.get('/api/notes/').json() if note['id'] == linked_note['id'])
+        self.assertIn('Manual note from user', preserved_note['content'])
+        self.assertEqual(self.client.delete(f"/api/fitness/shopping-list-items/{manual_item.json()['id']}/").status_code, 200)
+        self.assertEqual(len([note for note in self.client.get('/api/notes/').json() if note['id'] == note_result.json()['note']['id']]), 1)
         with TestClient(self.api.app) as foreign:
             register(foreign)
             self.assertEqual(foreign.get(f"/api/fitness/meal-plans/{plan['id']}/").status_code, 404)
             self.assertEqual(foreign.post(f"/api/fitness/planned-meals/{planned_meal['id']}/consume/", json={}).status_code, 404)
+            self.assertEqual(foreign.get(f"/api/fitness/shopping-lists/{shopping_id}/").status_code, 404)
+            self.assertEqual(foreign.patch(f"/api/fitness/shopping-list-items/{rice_item['id']}/", json={'purchased': False}).status_code, 404)
 
     def test_assistant_meal_plan_uses_existing_approval_and_cancellation(self):
         foods = [self.client.post('/api/fitness/foods/custom/', json={
@@ -270,8 +304,8 @@ class ApiTests(unittest.TestCase):
         food = self.client.post('/api/fitness/foods/custom/', json={'name': 'Arroz cozido', 'calories': 130, 'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3}).json()
         saved = self.client.post('/api/fitness/meal-plans/', json={'title': 'Semana leve', 'start_date': '2026-12-22', 'end_date': '2026-12-23', 'meals': [
             {'planned_date': '2026-12-22', 'meal_type': 'lunch', 'title': 'Almoço', 'items': [{'food_id': food['id'], 'quantity_g': 250}]}]}).json()
-        reply = {'text': 'Preparei a lista para guardares.', 'actions': [{'kind': 'note', 'operation': 'create', 'fields': {
-            'title': 'Compras', 'content': 'Compras\n2026-12-22 – 2026-12-23\n\nIngredients\n- [ ] Arroz cozido — 250 g (manual)\n\nQuantities for the selected planned meals. Verify package sizes while shopping.'}}]}
+        reply = {'text': 'Preparei a lista de compras para guardares.', 'actions': [{'kind': 'shopping_list', 'operation': 'create', 'fields': {
+            'title': 'Compras · Semana leve', 'start_date': '2026-12-22', 'end_date': '2026-12-23', 'plan_id': saved['id'], 'save_note': True}}]}
         call = {'id': 'shopping', 'name': 'generate_shopping_list', 'arguments': json.dumps({'plan_id': saved['id'], 'start_date': '2026-12-22', 'end_date': '2026-12-23'})}
         assistant_message = {'content': '', 'tool_calls': [{'id': call['id'], 'type': 'function', 'function': {'name': call['name'], 'arguments': call['arguments']}}]}
         turns = [([call], '', assistant_message), test_turn(reply)]
@@ -281,9 +315,20 @@ class ApiTests(unittest.TestCase):
         event = next(block for block in response.text.split('\n\n') if block.startswith('event: done'))
         plan_id = json.loads(event.split('data: ', 1)[1])['ai_response']['structured']['components'][0]['plan_id']
         proposal = self.client.get(f'/api/agent/plans/{plan_id}/').json()
-        self.assertIn('- [ ] Arroz cozido — 250 g (manual)', proposal['actions'][0]['after']['content'])
+        self.assertEqual(proposal['actions'][0]['after']['plan_id'], saved['id'])
+        self.assertTrue(proposal['actions'][0]['after']['save_note'])
+        self.assertIsNone(self.client.get('/api/fitness/shopping-lists/', params={'plan_id': saved['id'], 'start': '2026-12-22', 'end': '2026-12-23'}).json())
         confirmed = self.client.post(f'/api/agent/plans/{plan_id}/decision/', json={'revision': 1, 'decision': 'confirm', 'approved': [proposal['actions'][0]['id']]})
         self.assertEqual(confirmed.json()['results'][0]['status'], 'success')
+        shopping = self.client.get('/api/fitness/shopping-lists/', params={'plan_id': saved['id'], 'start': '2026-12-22', 'end': '2026-12-23'}).json()
+        self.assertEqual(shopping['items'][0]['food_name'], 'Arroz cozido')
+        self.assertEqual(float(shopping['items'][0]['quantity_g']), 250)
+        self.assertIsNotNone(shopping['note_id'])
+        note = next(item for item in self.client.get('/api/notes/').json() if item['id'] == shopping['note_id'])
+        self.assertIn('- [ ] Arroz cozido — 250 g (manual)', note['content'])
+        retry = self.client.post(f'/api/agent/plans/{plan_id}/decision/', json={'revision': 1, 'decision': 'confirm', 'approved': [proposal['actions'][0]['id']]})
+        self.assertEqual(retry.json()['results'], confirmed.json()['results'])
+        self.assertEqual(self.client.get('/api/fitness/shopping-lists/', params={'plan_id': saved['id'], 'start': '2026-12-22', 'end': '2026-12-23'}).json()['id'], shopping['id'])
 
     def test_training_program_persists_verified_exercise_targets_and_starts_session(self):
         exercise = self.client.get('/api/fitness/exercises/', params={'q': 'bench'}).json()[0]
