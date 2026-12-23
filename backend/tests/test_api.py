@@ -535,8 +535,11 @@ class ApiTests(unittest.TestCase):
         assert tasks[0]['priority'] == 'high'
         chats = self.client.get('/api/chat-sessions/').json()
         self.assertEqual(len(chats[0]['messages']), 3)
-        self.assertEqual(chats[0]['messages'][1]['structured']['version'], 1)
-        self.assertEqual(chats[0]['messages'][2]['structured']['components'][0]['type'], 'action_result')
+        persisted_blocks = [block for message in chats[0]['messages'] if message.get('structured') for block in message['structured'].get('components', [])]
+        self.assertTrue(any(block.get('type') == 'confirmation' for block in persisted_blocks))
+        self.assertTrue(any(block.get('type') == 'action_result' for block in persisted_blocks))
+        confirmation_message = next(message for message in chats[0]['messages'] if message.get('structured') and any(block.get('type') == 'confirmation' for block in message['structured'].get('components', [])))
+        self.assertEqual(confirmation_message['structured']['version'], 2)
         pending = self.client.post('/api/agent/proposals/', json={'request_id': str(uuid4()), 'chat_id': self.chat, 'action': {'kind': 'task', 'operation': 'update', 'entity_id': tasks[0]['id'], 'fields': {'done': True}}}).json()
         cancelled = self.client.post(f"/api/agent/plans/{pending['id']}/decision/", json={'decision': 'cancel', 'revision': pending['revision']}).json()
         self.assertEqual(cancelled['status'], 'cancelled')

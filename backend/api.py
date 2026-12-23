@@ -1,5 +1,6 @@
 """FastAPI backend for Lumio (42-rag style, multi-user local)."""
 import json
+import logging
 import math
 from queue import Queue, Empty
 import os
@@ -18,10 +19,12 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from openai import AuthenticationError, PermissionDeniedError, RateLimitError, NotFoundError, APIConnectionError, APITimeoutError
+from openai import AuthenticationError, PermissionDeniedError, RateLimitError, NotFoundError, APIConnectionError, APITimeoutError, BadRequestError, UnprocessableEntityError
 from uuid import UUID
 from src.assistant import plans
 from src.assistant.config import configure, model_for
+from src.assistant.context import fit_messages
+from src.assistant.provider import is_context_overflow
 from agent import run_agent, persist_reply
 from src.assistant.schema import Decision, Proposal, Revision, UndoInput
 from src.assistant.tools import timezone_for
@@ -41,6 +44,8 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 
@@ -979,12 +984,26 @@ def _to_aware(value: Any) -> datetime | None:
 
 
 def _llm_text(engine: Model, system: str, user: str, max_tokens: int = 120) -> str:
-    res = engine.client.with_options(timeout=10, max_retries=0).chat.completions.create(
-        model=engine.model_name,
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        temperature=0,
-        max_tokens=max_tokens,
-    )
+    raw_messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+    messages, diagnostics = fit_messages(raw_messages, [], engine, output_reserve=max_tokens)
+    logger.info('assistant_aux_context estimated_input_tokens=%d effective_limit=%d output_reserve=%d safety_margin=%d utilization=%.4f reduced=%s system_tokens=%d tool_definition_tokens=%d tool_result_tokens=%d rag_context_tokens=%d',
+                diagnostics['estimated_input_tokens'], diagnostics['effective_limit'], diagnostics['output_reserve'],
+                diagnostics['safety_margin'], diagnostics['utilization'], diagnostics['context_reduced'], diagnostics['system_tokens'],
+                diagnostics['tool_definition_tokens'], diagnostics['tool_result_tokens'], diagnostics['rag_context_tokens'])
+    client = engine.client.with_options(timeout=10, max_retries=0)
+    try:
+        res = client.chat.completions.create(model=engine.model_name, messages=messages, temperature=0, max_tokens=max_tokens)
+    except (BadRequestError, UnprocessableEntityError) as exc:
+        if not is_context_overflow(exc):
+            raise
+        messages, retry = fit_messages(raw_messages, [], engine, output_reserve=max_tokens, extra_margin=max(256, diagnostics['safety_margin']))
+        logger.info('assistant_aux_context overflow_retry estimated_input_tokens=%d effective_limit=%d', retry['estimated_input_tokens'], retry['effective_limit'])
+        res = client.chat.completions.create(model=engine.model_name, messages=messages, temperature=0, max_tokens=max_tokens)
+    if getattr(res, 'usage', None):
+        logger.info('assistant_aux_provider_usage input_tokens=%s output_tokens=%s', res.usage.prompt_tokens, res.usage.completion_tokens)
     text = res.choices[0].message.content or ""
     return text.split("</think>")[-1].strip()
 

@@ -101,7 +101,7 @@ export interface Metrics {
   end: string
   daily: { label: string; value: number }[]
 }
-export const visualTypes = ['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form'] as const
+export const visualTypes = ['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form', 'nutrition_summary'] as const
 export type VisualType = typeof visualTypes[number]
 export interface VisualBlock {
   type: VisualType
@@ -113,6 +113,14 @@ export interface VisualBlock {
   columns: string[]
   rows: string[][]
   metrics?: Metrics
+  calories_consumed?: number
+  calories_target?: number
+  protein_g?: number
+  protein_target_g?: number
+  carbs_g?: number
+  carbs_target_g?: number
+  fat_g?: number
+  fat_target_g?: number
 }
 export interface PlanBlock { type: 'confirmation' | 'action_result'; plan_id: string }
 export type Block = VisualBlock | PlanBlock
@@ -131,13 +139,15 @@ const metric = (v: unknown): v is Metrics => object(v) && count(v.completed) && 
 
 export function parseBlocks(raw: unknown): (Block | null)[] {
   if (raw == null) return []
-  if (!object(raw) || raw.version !== 1 || !Array.isArray(raw.components) || raw.components.length > 13) return [null]
+  if (!object(raw) || ![1, 2].includes(raw.version as number) || !Array.isArray(raw.components) || raw.components.length > 13) return [null]
+  try { if (JSON.stringify(raw).length > 65536) return [null] } catch { return [null] }
   return raw.components.map((v: unknown) => {
     if (!object(v)) return null
     if ((v.type === 'confirmation' || v.type === 'action_result') && uuid(v.plan_id)) return v as unknown as PlanBlock
-    if (!visualTypes.includes(v.type as VisualType) || !string(v.title) || !string(v.text) || !Array.isArray(v.refs) || !v.refs.every(ref) || !strings(v.items) || !strings(v.columns) || !Array.isArray(v.rows) || !v.rows.every(row => strings(row) && row.length === (v.columns as string[]).length)) return null
+    if (!visualTypes.includes(v.type as VisualType) || !string(v.title) || v.title.length > 200 || !string(v.text) || v.text.length > 4000 || !Array.isArray(v.refs) || v.refs.length > 50 || !v.refs.every(ref) || !strings(v.items) || v.items.length > 30 || v.items.some(item => item.length > 500) || !strings(v.columns) || v.columns.length > 8 || !Array.isArray(v.rows) || v.rows.length > 30 || !v.rows.every(row => strings(row) && row.length === (v.columns as string[]).length && row.every(cell => cell.length <= 500))) return null
     if (v.date != null && !dateOnly(v.date)) return null
     if (['bar_chart', 'line_chart', 'pie_chart', 'progress'].includes(v.type as string) && !metric(v.metrics)) return null
+    if (v.type === 'nutrition_summary' && !['calories_consumed','calories_target','protein_g','protein_target_g','carbs_g','carbs_target_g','fat_g','fat_target_g'].every(key => typeof v[key] === 'number' && Number.isFinite(v[key]) && (v[key] as number) >= 0 && (v[key] as number) <= 100000)) return null
     return v as unknown as VisualBlock
   })
 }

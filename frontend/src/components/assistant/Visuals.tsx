@@ -107,6 +107,32 @@ export function Chart({ block }: VisualProps) {
   </Section>
 }
 
+export function NutritionSummary({ block }: VisualProps) {
+  const l = useLabel()
+  const calories = block.calories_consumed ?? 0
+  const target = block.calories_target ?? 1
+  const remaining = target - calories
+  const macros = [
+    { key: 'protein', label: l('Proteína', 'Protein'), value: block.protein_g ?? 0, goal: block.protein_target_g ?? 1, color: 'bg-blue-500' },
+    { key: 'carbs', label: l('Hidratos', 'Carbohydrates'), value: block.carbs_g ?? 0, goal: block.carbs_target_g ?? 1, color: 'bg-amber-500' },
+    { key: 'fat', label: l('Gordura', 'Fat'), value: block.fat_g ?? 0, goal: block.fat_target_g ?? 1, color: 'bg-rose-500' },
+  ]
+  const percent = Math.min(100, Math.round(calories / Math.max(1, target) * 100))
+  return <Section title={block.title || l('Nutrição de hoje', 'Today’s nutrition')}>
+    <div className="flex items-center gap-4">
+      <div role="img" aria-label={`${calories} ${l('de', 'of')} ${target} kcal`} className="size-[5.25rem] shrink-0 rounded-full p-[5px]" style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--border) ${percent}%)` }}>
+        <div className="size-full rounded-full bg-card flex flex-col items-center justify-center"><strong className="tabular-nums text-lg leading-tight">{Math.round(calories)}</strong><span className="text-[10px] text-muted-foreground">kcal</span></div>
+      </div>
+      <div className="min-w-0"><p className="text-xs text-muted-foreground">{l('Consumidas', 'Consumed')}</p><p className="text-sm font-medium tabular-nums">{Math.round(calories)} / {Math.round(target)} kcal</p><p className="mt-1 text-xs text-muted-foreground tabular-nums">{remaining >= 0 ? `${Math.round(remaining)} ${l('restantes', 'remaining')}` : `${Math.round(Math.abs(remaining))} ${l('acima do objetivo', 'over target')}`}</p></div>
+    </div>
+    <div className="space-y-2.5">{macros.map(macro => <div key={macro.key}>
+      <div className="flex justify-between gap-3 text-xs"><span className="text-muted-foreground">{macro.label}</span><span className="tabular-nums font-medium">{Math.round(macro.value)} / {Math.round(macro.goal)} g</span></div>
+      <div role="progressbar" aria-label={macro.label} aria-valuemin={0} aria-valuemax={macro.goal} aria-valuenow={macro.value} className="h-1.5 mt-1 overflow-hidden rounded-full bg-secondary"><div className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${macro.color}`} style={{ width: `${Math.min(100, macro.value / Math.max(1, macro.goal) * 100)}%` }} /></div>
+    </div>)}</div>
+    <Link to="/fitness" className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{l('Abrir Nutrição', 'Open Nutrition')}</Link>
+  </Section>
+}
+
 export function Information({ block }: VisualProps) {
   return <Section title={block.title}><p className="text-sm whitespace-pre-wrap break-words">{block.text}</p>{block.items.length > 0 && <ul className="list-disc pl-4 space-y-1 text-xs">{block.items.map((item, i) => <li key={i}>{item}</li>)}</ul>}</Section>
 }

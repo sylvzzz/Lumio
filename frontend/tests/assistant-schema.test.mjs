@@ -8,9 +8,16 @@ const base = { type: 'task_card', title: '', text: '', refs: [{ kind: 'task', id
 test('legacy text messages and future/invalid components have safe fallbacks', () => {
   assert.deepEqual(parseBlocks(undefined), [])
   assert.deepEqual(parseBlocks(null), [])
-  assert.deepEqual(parseBlocks({ version: 2, components: [base] }), [null])
+  assert.deepEqual(parseBlocks({ version: 2, components: [base] }), [base])
   assert.deepEqual(parseBlocks({ version: 1, components: [{ type: 'html', html: '<script>bad()</script>' }, base] }), [null, base])
   assert.deepEqual(parseBlocks({ version: 1, components: [{ ...base, refs: [{ kind: 'task', id: 'invalid' }] }] }), [null])
+})
+
+test('GenUI rejects unsupported or oversized payloads and validates trusted nutrition data', () => {
+  const nutrition = { type: 'nutrition_summary', title: 'Today', text: '', refs: [], items: [], columns: [], rows: [], calories_consumed: 900, calories_target: 2000, protein_g: 30, protein_target_g: 100, carbs_g: 90, carbs_target_g: 250, fat_g: 20, fat_target_g: 67 }
+  assert.deepEqual(parseBlocks({ version: 2, components: [nutrition] }), [nutrition])
+  assert.deepEqual(parseBlocks({ version: 2, components: [{ ...nutrition, protein_g: '30' }] }), [null])
+  assert.deepEqual(parseBlocks({ version: 2, components: [base], padding: 'x'.repeat(66000) }), [null])
 })
 
 test('chart schemas require valid finite backend metrics', () => {

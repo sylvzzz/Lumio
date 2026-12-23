@@ -275,7 +275,7 @@ class Ref(Contract):
 
 
 class VisualRequest(Contract):
-    type: Literal['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form']
+    type: Literal['text', 'info_card', 'note_card', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'bar_chart', 'line_chart', 'pie_chart', 'diagram', 'timeline', 'data_table', 'progress', 'form', 'nutrition_summary']
     title: Annotated[str, Field(max_length=200)] = ''
     text: Annotated[str, Field(max_length=4000)] = ''
     refs: list[Ref] = Field(default_factory=list, max_length=50)
@@ -329,6 +329,23 @@ class Metrics(Contract):
 class Component(VisualRequest):
     """Frontend payload. Numeric workspace metrics originate only in tools."""
     metrics: Metrics | None = None
+    calories_consumed: float | None = Field(default=None, ge=0, le=100000)
+    calories_target: float | None = Field(default=None, gt=0, le=100000)
+    protein_g: float | None = Field(default=None, ge=0, le=10000)
+    protein_target_g: float | None = Field(default=None, gt=0, le=10000)
+    carbs_g: float | None = Field(default=None, ge=0, le=20000)
+    carbs_target_g: float | None = Field(default=None, gt=0, le=20000)
+    fat_g: float | None = Field(default=None, ge=0, le=10000)
+    fat_target_g: float | None = Field(default=None, gt=0, le=10000)
+
+    @model_validator(mode='after')
+    def validate_component_data(self):
+        if self.type == 'nutrition_summary':
+            required = (self.calories_consumed, self.calories_target, self.protein_g, self.protein_target_g,
+                        self.carbs_g, self.carbs_target_g, self.fat_g, self.fat_target_g)
+            if any(value is None for value in required):
+                raise ValueError('Nutrition summaries require verified intake and target values')
+        return self
 
 
 class PlanComponent(Contract):
@@ -337,7 +354,7 @@ class PlanComponent(Contract):
 
 
 class StructuredMessage(Contract):
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 2
     components: list[Component | PlanComponent] = Field(default_factory=list, max_length=13)
 
 

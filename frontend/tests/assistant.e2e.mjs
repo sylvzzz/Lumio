@@ -8,6 +8,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 const baseURL = process.env.LUMIO_TEST_BASE_URL
 const output = process.env.FITNESS_SCREENSHOT_DIR || '/tmp/lumio-fitness-review/design-refinement'
 await mkdir(output, { recursive: true })
+const genuiOutput = '/tmp/lumio-ai-review/genui-context'
+await mkdir(genuiOutput, { recursive: true })
 try {
   const context = await browser.newContext({ baseURL, viewport: { width: 1220, height: 900 }, colorScheme: 'light', locale: 'en-US', timezoneId: 'Europe/Lisbon' })
   const registration = await context.request.post('/api/auth/register', { data: { email: `${randomUUID()}@test.invalid`, name: 'Browser User', password: 'f8a.Candle-91-Bicycle!W' } })
@@ -16,7 +18,7 @@ try {
   const page = await context.newPage()
   // Initialize the persisted theme on Lumio's dashboard before visiting Chat,
   // which intentionally has no duplicate theme control in its compact header.
-  await page.addInitScript(() => localStorage.setItem('theme', 'dark'))
+  await page.addInitScript(() => { if (!localStorage.getItem('theme')) localStorage.setItem('theme', 'dark') })
   const errors = []
   page.on('pageerror', err => errors.push(err.message))
   await page.goto('/')
@@ -81,6 +83,31 @@ try {
   const browserDay = await page.evaluate(() => { const day = new Date(); return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}` })
   const diary = await (await context.request.get(`/api/fitness/day/?day=${savedDay}`)).json()
   assert.equal(diary.meals.length, 1, JSON.stringify({ defaultDay: nutritionBody.date, browserDay, savedDay, completedPlan, diary }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await input.fill('How many calories have I eaten today?')
+  await input.press('Enter')
+  await page.getByRole('progressbar', { name: 'Protein' }).waitFor({ timeout: 30000 })
+  await page.getByRole('progressbar', { name: 'Protein' }).scrollIntoViewIfNeeded()
+  await page.evaluate(() => document.fonts.ready)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await page.screenshot({ path: `${genuiOutput}/nutrition-summary-desktop-dark.png` })
+  await page.reload()
+  await page.getByRole('progressbar', { name: 'Protein' }).waitFor()
+  await page.getByRole('progressbar', { name: 'Protein' }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${genuiOutput}/nutrition-summary-desktop-dark-persisted.png` })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('progressbar', { name: 'Protein' }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${genuiOutput}/nutrition-summary-mobile-dark.png` })
+  await page.evaluate(() => localStorage.setItem('theme', 'light'))
+  await page.reload()
+  await page.waitForFunction(() => !document.documentElement.classList.contains('dark'))
+  await page.getByRole('progressbar', { name: 'Protein' }).waitFor()
+  await page.getByRole('progressbar', { name: 'Protein' }).scrollIntoViewIfNeeded()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.screenshot({ path: `${genuiOutput}/nutrition-summary-desktop-light.png` })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('progressbar', { name: 'Protein' }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: `${genuiOutput}/nutrition-summary-mobile-light.png` })
   await page.goto('/fitness')
   await page.getByRole('heading', { name: 'Fitness', exact: true }).waitFor()
   await page.getByText('Aveia E2E', { exact: true }).last().waitFor()

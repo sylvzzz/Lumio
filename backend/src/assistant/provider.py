@@ -4,9 +4,22 @@ import time
 
 from openai import BadRequestError, UnprocessableEntityError
 
+from .context import budget_for
 from .schema import AgentReply, ExerciseSearchInput, FoodSearchInput, HistoryInput, MealPlansInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput, WorkoutSlotSearchInput
 
 TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'find_workout_slots': WorkoutSlotSearchInput, 'conversation_history': HistoryInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'get_training_plans': HistoryInput, 'get_training_plan': MealPlansInput, 'submit_response': AgentReply}
+
+
+class ContextOverflowError(ValueError):
+    """Provider rejected a conservatively budgeted request for context size."""
+
+
+def is_context_overflow(exc):
+    text = str(exc).casefold()
+    body = getattr(exc, 'body', None)
+    if body:
+        text += ' ' + json.dumps(body, default=str).casefold()
+    return any(term in text for term in ('context_length', 'context length', 'maximum context', 'too many tokens', 'prompt is too long'))
 DESCRIPTIONS = {
     'search_workspace': 'Search authenticated workspace records. Use IDs from previous turns or query/paginate to disambiguate. Calendar ranges are half-open.',
     'conversation_history': 'Read earlier messages in the current conversation in chronological pages for summaries and references.',
@@ -53,6 +66,8 @@ class ProviderAdapter:
         self.model = model
         self.deadline = deadline
         self.mode = 'native'
+        self.last_usage = None
+        self.context_guard = None
         names = set(tool_names or TOOL_MODELS)
         self.tool_models = {name: model for name, model in TOOL_MODELS.items() if name in names}
         self.tools = [tool for tool in TOOLS if tool['function']['name'] in names]
@@ -62,16 +77,24 @@ class ProviderAdapter:
         if remaining <= 0:
             raise TimeoutError('Agent deadline exceeded')
         client = self.model.client.with_options(timeout=min(remaining, 25), max_retries=0)
-        return client.chat.completions.create(model=self.model.model_name, messages=messages, temperature=0, **options).choices[0].message
+        options.setdefault('max_tokens', min(1200, budget_for(self.model)[1]))
+        response = client.chat.completions.create(model=self.model.model_name, messages=messages, temperature=0, **options)
+        usage = getattr(response, 'usage', None)
+        if usage is not None:
+            self.last_usage = usage.model_dump() if hasattr(usage, 'model_dump') else dict(usage)
+        return response.choices[0].message
 
     def turn(self, messages):
         """Return normalized calls or final text; downgrade unsupported capabilities."""
         if self.mode == 'native':
             try:
-                message = self._create(messages, tools=self.tools, tool_choice='auto')
+                guarded = self.context_guard(messages, self.tools) if self.context_guard else messages
+                message = self._create(guarded, tools=self.tools, tool_choice='auto')
                 calls = [{'id': call.id, 'name': call.function.name, 'arguments': call.function.arguments} for call in message.tool_calls or []]
                 return calls, message.content or '', message.model_dump(exclude_none=True)
-            except (BadRequestError, UnprocessableEntityError):
+            except (BadRequestError, UnprocessableEntityError) as exc:
+                if is_context_overflow(exc):
+                    raise ContextOverflowError('Provider rejected context size') from None
                 self.mode = 'schema'
         # A provider may reject both tools and JSON mode. Preserve the structured
         # protocol via explicit JSON and validate locally in either case.
@@ -87,6 +110,7 @@ class ProviderAdapter:
                 fallback.append({'role': 'assistant', 'content': json.dumps(message['tool_calls'])})
             else:
                 fallback.append({'role': message['role'], 'content': message.get('content') or ''})
+        response_schema = None
         if self.mode == 'schema':
             schema = {
                 'type': 'object',
@@ -96,17 +120,25 @@ class ProviderAdapter:
                 },
                 'additionalProperties': False,
             }
+            response_schema = schema
             try:
-                message = self._create(fallback, response_format={'type': 'json_schema', 'json_schema': {'name': 'lumio_agent_turn', 'schema': schema, 'strict': False}})
-            except (BadRequestError, UnprocessableEntityError):
+                guarded = self.context_guard(fallback, [response_schema]) if self.context_guard else fallback
+                message = self._create(guarded, response_format={'type': 'json_schema', 'json_schema': {'name': 'lumio_agent_turn', 'schema': schema, 'strict': False}})
+            except (BadRequestError, UnprocessableEntityError) as exc:
+                if is_context_overflow(exc):
+                    raise ContextOverflowError('Provider rejected context size') from None
                 self.mode = 'json'
         if self.mode == 'json':
             try:
-                message = self._create(fallback, response_format={'type': 'json_object'})
-            except (BadRequestError, UnprocessableEntityError):
+                guarded = self.context_guard(fallback, []) if self.context_guard else fallback
+                message = self._create(guarded, response_format={'type': 'json_object'})
+            except (BadRequestError, UnprocessableEntityError) as exc:
+                if is_context_overflow(exc):
+                    raise ContextOverflowError('Provider rejected context size') from None
                 self.mode = 'plain_json'
         if self.mode == 'plain_json':
-            message = self._create(fallback)
+            guarded = self.context_guard(fallback, []) if self.context_guard else fallback
+            message = self._create(guarded)
         content = (message.content or '').split('</think>')[-1].strip()
         if content.startswith('```') and content.endswith('```'):
             content = content[content.index('\n') + 1:-3].strip()

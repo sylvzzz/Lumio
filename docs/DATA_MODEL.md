@@ -113,6 +113,13 @@
 | sources | JSON | References to notes/docs/emails used |
 | created_at | datetime | |
 
+## Assistant Context and Structured UI
+
+| Storage | Purpose and integrity |
+|---|---|
+| `chats.context_summary` | Nullable JSONB rolling, extractive continuity summary with a source message index range. Stored on the RLS-owned conversation row. It is explicitly untrusted, cannot establish approval or action completion, and may only help resolve conversational references. The original `messages` rows are retained and remain the source for history retrieval. Migration `013_assistant_context_summary.sql` adds the column. |
+| `messages.structured` | Versioned JSONB for registered Generative UI components and approval references. Version 1 remains readable; version 2 is written for current responses. Payloads are schema-validated and bounded before persistence/rendering. Resource references are authorization-checked by their native endpoints and RLS. |
+
 ## Fitness & Nutrition
 
 All user-owned fitness tables have PostgreSQL row-level security policies scoped to the authenticated `app.user_id` set by the API connection. Food and exercise catalogues expose shared read-only catalogue rows and user-owned rows; users can only create, update or delete their own records.

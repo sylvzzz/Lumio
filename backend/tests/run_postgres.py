@@ -17,7 +17,13 @@ with tempfile.TemporaryDirectory(prefix='lumio-agent-test-') as tmp:
     app_data = Path(tmp) / 'lumio-data'
     port = str(40000 + int.from_bytes(os.urandom(4), 'big') % 20000)
     subprocess.run([BIN / 'initdb', '-D', data, '-A', 'trust', '--no-locale', '-E', 'UTF8'], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([BIN / 'pg_ctl', '-D', data, '-l', Path(tmp) / 'log', '-o', f"-h '' -k {tmp} -p {port}", '-w', 'start'], check=True)
+    pg_log = Path(tmp) / 'log'
+    try:
+        subprocess.run([BIN / 'pg_ctl', '-D', data, '-l', pg_log, '-o', f"-h '' -k {tmp} -p {port}", '-w', 'start'], check=True)
+    except subprocess.CalledProcessError:
+        if pg_log.exists():
+            print(pg_log.read_text(errors='replace')[-4000:], file=sys.stderr)
+        raise
     try:
         psql = [BIN / 'psql', '-h', tmp, '-p', port, '-d', 'postgres', '-v', 'ON_ERROR_STOP=1']
         subprocess.run(psql + ['-f', ROOT / 'database/tools/lumio.sql'], check=True, stdout=subprocess.DEVNULL)
@@ -34,9 +40,14 @@ with tempfile.TemporaryDirectory(prefix='lumio-agent-test-') as tmp:
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/010_calendar_training_links.sql'], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/011_calendar_workout_history.sql'], check=True, stdout=subprocess.DEVNULL)
             subprocess.run(psql + ['-f', ROOT / 'database/migrations/012_nutrition_shopping_lists.sql'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(psql + ['-f', ROOT / 'database/migrations/013_assistant_context_summary.sql'], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(psql + ['-c', 'CREATE ROLE lumio_agent_test LOGIN; GRANT USAGE ON SCHEMA public TO lumio_agent_test; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lumio_agent_test; GRANT EXECUTE ON FUNCTION lumio_login(TEXT, TEXT), lumio_register(TEXT, TEXT, TEXT), lumio_get_credentials(TEXT), lumio_set_password(TEXT, TEXT) TO lumio_agent_test;'], check=True, stdout=subprocess.DEVNULL)
         env = {**os.environ, 'LUMIO_TEST_DATABASE_URL': f'host={tmp} port={port} dbname=postgres user=lumio_agent_test', 'LUMIO_DATA_DIR': str(app_data)}
-        result = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v'], cwd=ROOT / 'backend', env=env)
+        target = os.environ.get('LUMIO_TEST_TARGET')
+        command = [sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v']
+        if target:
+            command.extend(['-k', target.rsplit('.', 1)[-1]])
+        result = subprocess.run(command, cwd=ROOT / 'backend', env=env)
     finally:
         subprocess.run([BIN / 'pg_ctl', '-D', data, '-m', 'fast', '-w', 'stop'], check=True)
     sys.exit(result.returncode)

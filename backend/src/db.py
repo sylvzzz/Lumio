@@ -59,7 +59,7 @@ class DB:
     _NOTE_COLS = "id, content, is_pinned, created_at, updated_at"
     _TASK_COLS = "id, title, done, priority, due_date, completed_at, created_at, updated_at"
     _EVENT_COLS = "id, title, description, start_time, end_time, all_day, color, training_session_id, workout_session_id, created_at, updated_at"
-    _CHAT_COLS = "id, title, created_at, updated_at"
+    _CHAT_COLS = "id, title, created_at, updated_at, context_summary"
     _MSG_COLS = "id, role, content, sources, structured, sent_at AS created_at"
     _DOC_COLS = (
         "id, folder, filename, file_type, file_size, storage_path,"
@@ -796,7 +796,11 @@ class DB:
         )
         return {"chat_id": chat["id"], "title": chat["title"],
                 "created_at": chat["created_at"], "updated_at": chat["updated_at"],
-                "messages": msgs}
+                "messages": msgs, "context_summary": chat.get("context_summary")}
+
+    def save_chat_context_summary(self, chat_id: str, summary: dict) -> None:
+        """Store continuity metadata on an RLS-scoped chat; source messages are retained."""
+        self.execute("UPDATE chats SET context_summary = %s WHERE id = %s", [Jsonb(summary), chat_id])
 
     def create_chat(self, title: str) -> dict:
         chat = self.fetch_one(

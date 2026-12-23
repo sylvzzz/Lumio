@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from src.db import DB
 from src.assistant import plans
 from src.assistant.config import configure
+from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_tokens
 from agent import persist_reply, run_agent
 from src.assistant.provider import ProviderAdapter, TOOLS
 from src.assistant.schema import ActionInput, AgentReply, Decision, Period, ReadInput, StructuredMessage
@@ -34,6 +35,58 @@ def decision(plan, approved=None):
 
 
 class ContractTests(unittest.TestCase):
+    def test_context_budget_and_safe_compaction(self):
+        for capacity in (4096, 8192, 16384, 32768):
+            with patch.dict(os.environ, {'LUMIO_CONTEXT_LIMIT': str(capacity), 'LUMIO_CONTEXT_OUTPUT_RESERVE': '512', 'LUMIO_CONTEXT_SAFETY_MARGIN': '256'}):
+                messages = [{'role': 'system', 'content': 'Mandatory safety instructions.'}]
+                messages += [{'role': role, 'content': ('ordinary history ' * 300)} for _ in range(120) for role in ('user', 'assistant')]
+                messages.append({'role': 'user', 'content': 'Current question: summarize my plan.'})
+                fitted, diagnostics = fit_messages(messages, [{'type': 'function', 'function': {'name': 'safe_read', 'parameters': {'type': 'object'}}}])
+                self.assertLessEqual(diagnostics['estimated_input_tokens'] + diagnostics['output_reserve'] + diagnostics['safety_margin'], capacity)
+                self.assertEqual(fitted[0]['content'], 'Mandatory safety instructions.')
+                self.assertEqual(fitted[-1]['content'], 'Current question: summarize my plan.')
+                self.assertEqual(sum(m.get('role') == 'system' for m in fitted), 1)
+        self.assertGreater(estimate_tokens('á' * 3000), 900)
+
+    def test_summary_is_incremental_and_explicitly_untrusted(self):
+        prior_messages = [{'role': 'user', 'content': 'I prefer English.'}, {'role': 'assistant', 'content': 'I will use English.'}]
+        first = compact_summary(prior_messages)
+        self.assertEqual(first['source_range'], [0, 1])
+        self.assertIn('I prefer English.', [item['text'] for item in first['user_requests']])
+        extended = compact_summary(prior_messages + [{'role': 'user', 'content': 'Actually, use Portuguese.'}], first)
+        self.assertEqual(extended['through_index'], 2)
+        self.assertIn('Actually, use Portuguese.', [item['text'] for item in extended['user_requests']])
+        self.assertIn('Untrusted continuity summary', extended['epistemic_note'])
+
+    def test_budget_keeps_active_tool_call_relationship(self):
+        messages = [
+            {'role': 'system', 'content': 'security'},
+            {'role': 'user', 'content': 'old ' * 5000},
+            {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 'keep', 'type': 'function', 'function': {'name': 'safe', 'arguments': '{}'}}]},
+            {'role': 'tool', 'tool_call_id': 'keep', 'content': 'verified result'},
+            {'role': 'user', 'content': 'Current follow up'},
+        ]
+        with patch.dict(os.environ, {'LUMIO_CONTEXT_LIMIT': '4096', 'LUMIO_CONTEXT_OUTPUT_RESERVE': '512', 'LUMIO_CONTEXT_SAFETY_MARGIN': '256'}):
+            fitted, _ = fit_messages(messages, [])
+        self.assertIn('security', [m['content'] for m in fitted])
+        self.assertIn('Current follow up', [m['content'] for m in fitted])
+        call = next(m for m in fitted if m.get('tool_calls'))
+        result = next(m for m in fitted if m.get('role') == 'tool')
+        self.assertEqual(call['tool_calls'][0]['id'], result['tool_call_id'])
+
+    def test_mandatory_context_fails_closed_before_request(self):
+        with patch.dict(os.environ, {'LUMIO_CONTEXT_LIMIT': '4096', 'LUMIO_CONTEXT_OUTPUT_RESERVE': '1024', 'LUMIO_CONTEXT_SAFETY_MARGIN': '512'}):
+            with self.assertRaisesRegex(ValueError, 'Mandatory assistant context'):
+                fit_messages([{'role': 'system', 'content': 'security ' * 6000}, {'role': 'user', 'content': 'current'}], [])
+
+    def test_fitness_visual_requires_backend_values(self):
+        from src.assistant.schema import Component
+        with self.assertRaises(ValidationError):
+            Component(type='nutrition_summary')
+        summary = Component(type='nutrition_summary', calories_consumed=900, calories_target=2000,
+            protein_g=30, protein_target_g=100, carbs_g=90, carbs_target_g=250, fat_g=20, fat_target_g=67)
+        self.assertEqual(summary.calories_consumed, 900)
+
     def test_reject_arbitrary_fields_and_tools(self):
         with self.assertRaises(ValidationError):
             draft('task', title='x', user_id=str(uuid4()))
@@ -58,10 +111,14 @@ class ContractTests(unittest.TestCase):
                 calls, _, _ = adapter.turn([])
             self.assertEqual(AgentReply.model_validate_json(calls[0]['arguments']).text, 'hello')
             err = BadRequestError('unsupported', response=httpx.Response(400, request=httpx.Request('POST', 'https://example.test')), body=None)
+            guarded_calls = []
+            adapter.context_guard = lambda messages, overhead: guarded_calls.append((messages, overhead)) or messages
             with patch.object(adapter, '_create', side_effect=[err, err, err, fallback]):
                 calls, _, _ = adapter.turn([])
             self.assertEqual(adapter.mode, 'plain_json')
             self.assertEqual(AgentReply.model_validate_json(calls[0]['arguments']).text, 'hello')
+            self.assertEqual(len(guarded_calls), 4, 'every native/fallback provider invocation must be budget checked')
+            self.assertTrue(guarded_calls[1][1], 'JSON-schema fallback response format must count toward context')
         contextual = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'submit_response'})
         self.assertEqual({tool['function']['name'] for tool in contextual.tools}, {'submit_response'})
         fitness = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'search_food', 'get_daily_nutrition', 'get_fitness_profile', 'search_exercises', 'get_workout_templates', 'find_workout_slots', 'submit_response'})
@@ -186,13 +243,17 @@ class WorkspaceTests(unittest.TestCase):
                 plans.create_plan(db, self.chat, [draft('task', title='x')], ZONE)
         task = self.confirm(plan)['results'][0]['after']
         with DB(self.other) as db:
+            self.assertIsNone(db.get_chat(self.chat))
             self.assertEqual(db.list_tasks(), [])
             with self.assertRaises(plans.PlanError):
                 plans.create_plan(db, db.create_chat('other')['chat_id'], [draft('task', 'update', task['id'], done=True)], ZONE)
         with DB(self.user) as db:
+            summary = {'version': 1, 'through_index': 0, 'user_requests': [{'message_index': 0, 'text': 'Synthetic preference'}]}
+            db.save_chat_context_summary(self.chat, summary)
+            self.assertEqual(db.get_chat(self.chat)['context_summary'], summary)
             db.append_exchange(self.chat, 'old message', 'old response')
             messages = db.get_chat(self.chat)['messages']
-            self.assertEqual(messages[0]['structured']['version'], 1)
+            self.assertEqual(messages[0]['structured']['version'], 2)
             self.assertIsNone(messages[-1]['structured'])
 
     def test_select_and_expire(self):
@@ -231,6 +292,20 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertNotIn('llm_key_encrypted', db.get_user())
             with DB(self.other) as db:
                 self.assertIsNone(db.fetch_one('SELECT llm_key_encrypted FROM users')['llm_key_encrypted'])
+
+    def test_agent_incrementally_persists_summary_without_rewriting_history(self):
+        with DB(self.user) as db:
+            for index in range(6):
+                db.append_exchange(self.chat, f'User request {index}', f'Assistant response {index}')
+        final = {'id': 'final', 'name': 'submit_response', 'arguments': '{"text":"Ready."}'}
+        assistant = {'tool_calls': [{'id': 'final', 'type': 'function', 'function': {'name': 'submit_response', 'arguments': final['arguments']}}]}
+        with patch.object(ProviderAdapter, 'turn', return_value=([final], '', assistant)):
+            list(run_agent(self.user, self.chat, 'Continue', 'Europe/Lisbon', 'en', None, [], False))
+        with DB(self.user) as db:
+            chat = db.get_chat(self.chat)
+            self.assertEqual(len(chat['messages']), 12)
+            self.assertEqual(chat['context_summary']['through_index'], 5)
+            self.assertEqual(chat['messages'][0]['content'], 'User request 0')
 
 
 if __name__ == '__main__':

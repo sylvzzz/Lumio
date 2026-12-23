@@ -22,6 +22,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def scripted_turn(adapter, messages):
     question = next(json.loads(m['content'])['user_request'] for m in reversed(messages) if m['role'] == 'user')
+    if any(term in question.lower() for term in ('calorie', 'protein')):
+        if messages[-1]['role'] == 'tool':
+            return test_turn({'text': 'You have a verified nutrition summary for today.'})
+        call = {'id': 'nutrition-day', 'name': 'get_daily_nutrition', 'arguments': json.dumps({'day': '2026-12-23'})}
+        return [call], '', {'tool_calls': [{'id': call['id'], 'type': 'function', 'function': {'name': call['name'], 'arguments': call['arguments']}}]}
     if any(term in question.lower() for term in ('fitness', 'aveia', 'oats')):
         if messages[-1]['role'] == 'tool':
             verified = json.loads(messages[-1]['content'])['foods'][0]
