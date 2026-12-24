@@ -122,7 +122,7 @@ def _tool_selection(query, recent_user_text=''):
     recent = '' if _is_smalltalk(query) else recent_user_text
     text = (query + ' ' + recent).casefold()
     names = set()
-    if re.search(r'\b(create|add|edit|update|delete|remove|save|log|schedule|move|replace|repeat|ate|consumed|track|cria|adiciona|edita|altera|apaga|remove|guarda|regista|anota|comi|ingeri|repete|repetir|agenda|marca|substitui|muda|transforma|chart|graph|visual|gráfico|gráficos|mostra.*evolução)\b', text):
+    if re.search(r'\b(create|add|edit|update|delete|remove|save|log|schedule|move|replace|repeat|ate|had|consumed|track|cria|adiciona|edita|altera|apaga|remove|guarda|regista|anota|comi|ingeri|repete|repetir|agenda|marca|substitui|muda|transforma|chart|graph|visual|gráfico|gráficos|mostra.*evolução)\b', text):
         names.add('submit_response')
     if re.search(r'\b(note|notes|task|tasks|calendar|event|workspace|nota|notas|tarefa|tarefas|calendário|evento|eventos)\b', text):
         names.add('search_workspace')

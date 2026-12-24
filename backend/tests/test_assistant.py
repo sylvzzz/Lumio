@@ -40,6 +40,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(_tool_selection('Obrigado', 'Cria um treino de peito'), set())
         self.assertIn('submit_response', _tool_selection('Create a task to review the plan'))
         self.assertIn('submit_response', _tool_selection('Comi dois ovos e uma banana ao pequeno-almoço'))
+        self.assertIn('submit_response', _tool_selection('I had two eggs for breakfast'))
         nutrition = _tool_selection('Quanto me falta de proteína hoje?')
         self.assertIn('get_daily_nutrition', nutrition)
         self.assertNotIn('search_food', nutrition)
