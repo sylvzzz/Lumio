@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from src.assistant.provider import ProviderAdapter
+from src.assistant.provider import InvalidProviderResponse, ProviderAdapter
 from src.assistant.schema import AgentReply
 from src.assistant.plans import prepare
 from src.assistant.tools import timezone_for
@@ -727,3 +727,17 @@ class ApiTests(unittest.TestCase):
         cancelled = self.client.post(f"/api/agent/plans/{pending['id']}/decision/", json={'decision': 'cancel', 'revision': pending['revision']}).json()
         self.assertEqual(cancelled['status'], 'cancelled')
         self.assertFalse(self.client.get('/api/tasks/').json()[0]['done'])
+
+    def test_invalid_provider_response_retries_after_compacting_context(self):
+        attempts = []
+        def fake_run_agent(*args, force_compact=False):
+            attempts.append(force_compact)
+            if not force_compact:
+                raise InvalidProviderResponse('Malformed structured provider response')
+            yield 'reply', (AgentReply(text='Recovered answer.'), [], [], timezone_for('Europe/Lisbon'))
+        with patch.object(self.api, '_interpret_request', return_value=(False, '')), patch.object(self.api, '_rag', side_effect=RuntimeError('test retrieval unavailable')), patch.object(self.api, 'run_agent', side_effect=fake_run_agent):
+            response = self.client.post('/api/chat-messages/stream/', json={'session': self.chat, 'content': 'Hello', 'timezone': 'Europe/Lisbon'})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Organizing the conversation and retrying', response.text)
+        self.assertIn('Recovered answer.', response.text)
+        self.assertEqual(attempts, [False, True])

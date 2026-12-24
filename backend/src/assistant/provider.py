@@ -14,6 +14,10 @@ class ContextOverflowError(ValueError):
     """Provider rejected a conservatively budgeted request for context size."""
 
 
+class InvalidProviderResponse(ValueError):
+    """Provider returned malformed or empty content that may recover on retry."""
+
+
 def is_context_overflow(exc):
     text = str(exc).casefold()
     body = getattr(exc, 'body', None)
@@ -152,12 +156,15 @@ class ProviderAdapter:
         content = (message.content or '').split('</think>')[-1].strip()
         if content.startswith('```') and content.endswith('```'):
             content = content[content.index('\n') + 1:-3].strip()
-        payload = json.loads(content)
-        if not isinstance(payload, dict):
-            raise ValueError('Invalid structured provider response')
-        if 'reply' in payload:
-            calls = [{'id': 'final', 'name': 'submit_response', 'arguments': json.dumps(payload['reply'])}]
-        else:
-            calls = [{'id': f'call-{i}', 'name': call['name'], 'arguments': json.dumps(call['arguments'])} for i, call in enumerate(payload['calls'])]
+        try:
+            payload = json.loads(content)
+            if not isinstance(payload, dict):
+                raise ValueError
+            if 'reply' in payload:
+                calls = [{'id': 'final', 'name': 'submit_response', 'arguments': json.dumps(payload['reply'])}]
+            else:
+                calls = [{'id': f'call-{i}', 'name': call['name'], 'arguments': json.dumps(call['arguments'])} for i, call in enumerate(payload['calls'])]
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise InvalidProviderResponse('Malformed structured provider response') from exc
         assistant = {'role': 'assistant', 'tool_calls': [{'id': c['id'], 'type': 'function', 'function': {'name': c['name'], 'arguments': c['arguments']}} for c in calls]}
         return calls, '', assistant

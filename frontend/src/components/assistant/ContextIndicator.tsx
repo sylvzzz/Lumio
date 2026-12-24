@@ -6,7 +6,7 @@ export function ContextIndicator({ session, messageCount }: { session: string | 
   const l = useLabel()
   const client = useQueryClient()
   const context = useQuery({ queryKey: ['chat-context', session, messageCount], queryFn: () => api.chat.context(session!), enabled: !!session })
-  const summarize = useMutation({ mutationFn: () => api.chat.summarize(session!), onSuccess: () => client.invalidateQueries({ queryKey: ['chat-context', session] }) })
+  const summarize = useMutation({ mutationFn: () => api.chat.summarize(session!), retry: 1, onSuccess: () => client.invalidateQueries({ queryKey: ['chat-context', session] }) })
   if (!session) return null
   const limit = context.data?.context_limit ?? 8192
   const estimated = context.data?.estimated_tokens ?? 1
@@ -18,6 +18,6 @@ export function ContextIndicator({ session, messageCount }: { session: string | 
       <span className="truncate">{context.isPending ? l('A estimar contexto', 'Estimating context') : `${Math.round(utilization * 100)}% ${l('contexto estimado', 'estimated context')}`}{compacted ? ` · ${l('histórico anterior resumido', 'older history summarized')}` : ''}</span>
     </div>
     <button type="button" disabled={summarize.isPending || messageCount < 2} onClick={() => summarize.mutate()} className="shrink-0 rounded px-2 py-1 hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40" title={l('Resumir contexto; o histórico original é preservado', 'Summarize context; original messages remain')}>{summarize.isPending ? '…' : l('Resumir', 'Summarize')}</button>
-    {summarize.isError && <span role="alert" className="sr-only">{l('Não foi possível resumir a conversa.', 'Could not summarize conversation.')}</span>}
+    {summarize.isError && <span role="alert" className="text-[10px] text-destructive">{l('Não foi possível organizar a conversa.', 'Could not organize the conversation.')}</span>}
   </div>
 }

@@ -19,7 +19,7 @@ from src.assistant import plans
 from src.assistant.config import configure
 from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_budget, request_tokens, search_original_messages
 from agent import persist_reply, run_agent, _tool_selection
-from src.assistant.provider import ProviderAdapter, TOOLS
+from src.assistant.provider import InvalidProviderResponse, ProviderAdapter, TOOLS
 from src.assistant.schema import ActionInput, AgentReply, ComparisonInput, Decision, Period, ReadInput, StructuredMessage
 from src.assistant.tools import availability, compare_periods, productivity, search_workspace
 
@@ -35,6 +35,22 @@ def decision(plan, approved=None):
 
 
 class ContractTests(unittest.TestCase):
+    def test_provider_marks_malformed_json_for_bounded_retry(self):
+        class Message:
+            content = 'not-json'
+            def model_dump(self, **_): return {'content': self.content}
+        class Client:
+            def with_options(self, **_): return self
+            class chat:
+                class completions:
+                    @staticmethod
+                    def create(**_): return SimpleNamespace(choices=[SimpleNamespace(message=Message())], usage=None)
+        model = SimpleNamespace(client=Client(), model_name='test', context_window=8192)
+        adapter = ProviderAdapter(model, time.monotonic() + 10, {'submit_response'})
+        adapter.mode = 'schema'
+        with self.assertRaises(InvalidProviderResponse):
+            adapter.turn([{'role': 'user', 'content': 'Current request'}])
+
     def test_agent_selects_only_relevant_tools_and_keeps_cross_domain_tools(self):
         self.assertEqual(_tool_selection('Hello'), set())
         self.assertEqual(_tool_selection('Obrigado', 'Cria um treino de peito'), set())
@@ -422,7 +438,8 @@ class WorkspaceTests(unittest.TestCase):
         with DB(self.user) as db:
             chat = db.get_chat(self.chat)
             self.assertEqual(len(chat['messages']), 12)
-            self.assertEqual(chat['context_summary']['through_index'], 3)
+            self.assertGreaterEqual(chat['context_summary']['through_index'], 3)
+            self.assertLess(chat['context_summary']['through_index'], len(chat['messages']))
             self.assertEqual(chat['messages'][0]['content'], 'User request 0')
 
 

@@ -24,7 +24,7 @@ from uuid import UUID
 from src.assistant import plans
 from src.assistant.config import configure, model_for
 from src.assistant.context import fit_messages
-from src.assistant.provider import is_context_overflow
+from src.assistant.provider import InvalidProviderResponse, is_context_overflow
 from agent import run_agent, persist_reply
 from src.assistant.context import budget_for, compact_summary, estimate_tokens
 from src.assistant.schema import Decision, Proposal, Revision, UndoInput
@@ -1302,19 +1302,27 @@ def _agent_events(req: ChatMessageReq, request: Request):
             found = [s for s in found if not Path(s.file_path).name.startswith(_GENERATED_PREFIXES)][:5]
         except Exception:
             found = []
-        for event, value in run_agent(uid, req.session, req.content, req.timezone, lang, model, found, allow_actions):
-            if event == "status":
-                yield "status", {"text": value}
-            else:
-                reply, components, sources, zone = value
-                if reply.actions:
-                    yield "status", {"text": plans.localized(lang, "A preparar alterações…", "Preparing changes…")}
-                if not sources and reply.text and not reply.actions:
-                    sources = _used_sources(model, request, req.content, reply.text, found, lang)
-                result = persist_reply(uid, req.session, req.content, reply, components, sources, zone, lang)
-                yield "sources", {"files": _source_files(request, sources)}
-                yield "delta", {"text": result["ai_response"]["content"]}
-                yield "done", result
+        for attempt in range(2):
+            try:
+                for event, value in run_agent(uid, req.session, req.content, req.timezone, lang, model, found, allow_actions, force_compact=bool(attempt)):
+                    if event == "status":
+                        yield "status", {"text": value}
+                    else:
+                        reply, components, sources, zone = value
+                        if reply.actions:
+                            yield "status", {"text": plans.localized(lang, "A preparar alterações…", "Preparing changes…")}
+                        if not sources and reply.text and not reply.actions:
+                            sources = _used_sources(model, request, req.content, reply.text, found, lang)
+                        result = persist_reply(uid, req.session, req.content, reply, components, sources, zone, lang)
+                        yield "sources", {"files": _source_files(request, sources)}
+                        yield "delta", {"text": result["ai_response"]["content"]}
+                        yield "done", result
+                break
+            except InvalidProviderResponse:
+                if attempt:
+                    raise
+                logger.info('assistant_invalid_response_retry_with_compaction')
+                yield "status", {"text": plans.localized(lang, "A organizar a conversa e a tentar novamente…", "Organizing the conversation and retrying…")}
     except plans.PlanError:
         yield "error", {"message": plans.localized(lang, "Não foi possível preparar a proposta. Confirma os dados e tenta novamente.", "Could not prepare the proposal. Check the details and try again.")}
     except (AuthenticationError, PermissionDeniedError):
