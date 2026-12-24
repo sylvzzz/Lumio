@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 _search_cache: dict[str, tuple[float, list[dict]]] = {}
 _search_lock = threading.Lock()
 _local_foods: list[dict] | None = None
+_food_curation: dict[str, dict] | None = None
 
 
 def suggest_nutrition_targets(age: int, height_cm: float, weight_kg: float, equation: str,
@@ -130,7 +131,7 @@ def prepare_training_plan(db, fields: dict) -> dict:
     sessions = fields.get('sessions') or []
     if not title or len(title) > 160 or len(objective) > 200 or not 1 <= weeks <= 52 or not sessions or len(sessions) > weeks * 7:
         raise ValueError('Training plan title, duration and sessions are invalid')
-    exercises = {str(item['id']): item for item in db.list_exercises()}
+    exercises = {str(item['id']): item for item in db.list_exercises(limit=1000)}
     normalized, used_days = [], set()
     for session in sessions:
         week, weekday = int(session['week_number']), int(session['weekday'])
@@ -226,7 +227,8 @@ _food_terms = {
     "ovos": "egg", "banana": "banana", "aveia": "oats", "batata": "potato", "azeite": "olive",
     "pao": "bread", "leite": "milk", "iogurte": "yogurt", "grego": "greek", "salmao": "salmon",
     "atum": "tuna", "carne": "beef", "picada": "ground", "manteiga": "butter", "amendoim": "peanut",
-    "whey": "whey", "proteina": "protein",
+    "whey": "whey", "proteina": "protein", "grelhado": "grilled", "grelhada": "grilled",
+    "assado": "roasted", "assada": "roasted", "cru": "raw", "crua": "raw",
 }
 _food_prefixes = {
     "arroz": "rice, white, long-grain", "arroz cozido": "rice, white, long-grain", "arroz integral": "rice, brown, long-grain", "rice": "rice, white, long-grain",
@@ -238,14 +240,15 @@ _food_prefixes = {
 }
 
 
-def search_local_foods(query: str, limit: int = 8) -> list[dict]:
+def search_local_foods(query: str, limit: int = 8, language: str = "en") -> list[dict]:
     """Search the bundled USDA SR Legacy generic catalogue, including PT aliases."""
-    global _local_foods
+    global _local_foods, _food_curation
     if _local_foods is None:
         path = Path(__file__).resolve().parents[1] / "catalogue" / "usda_sr_legacy.csv"
         with path.open(encoding="utf-8", newline="") as foods_file:
             _local_foods = [{**row, **{key: float(row[key]) for key in ("calories", "protein_g", "carbs_g", "fat_g")},
                              "portions": json.loads(row["portions"])} for row in csv.DictReader(foods_file)]
+        _food_curation = json.loads((path.parent / "food-curation.json").read_text(encoding="utf-8"))
     normalized = _search_key(" ".join(query.split()))
     terms = [_food_terms.get(term, term) for term in normalized.split() if term not in {"de", "do", "da", "dos", "das", "com", "para"}]
     preferred = _food_prefixes.get(normalized)
@@ -253,16 +256,20 @@ def search_local_foods(query: str, limit: int = 8) -> list[dict]:
     for food in _local_foods:
         name = _search_key(food["name"])
         words = set(re.findall(r"[a-z0-9]+", name))
-        if not all(term in words or term + "s" in words for term in terms):
+        curated = (_food_curation or {}).get(str(food["fdc_id"]), {})
+        aliases = {_search_key(alias) for alias in curated.get("aliases", [])}
+        alias_match = normalized in aliases
+        if not alias_match and not all(term in words or term + "s" in words for term in terms):
             continue
         noise = sum(token in words for token in ("mix", "noodles", "chips", "cake", "custard", "babyfood", "beverage", "deli", "rotisserie", "prepackaged", "flavored", "seasoned", "parboiled", "dehydrated", "precooked", "instant"))
         if "cooked" not in terms and "raw" not in terms and "cooked" in words:
             noise += 2
         preferred_match = 2 if preferred and name.startswith(preferred) else 1 if preferred and preferred in name else 0
-        ranked.append((preferred_match, noise, sum(name.count(term) for term in terms), food))
+        ranked.append((2 if alias_match else preferred_match, noise, sum(name.count(term) for term in terms), food))
     ranked.sort(key=lambda item: (-item[0], item[1], -item[2], item[3]["name"].casefold()))
     return [{"id": f"fdc:{food['fdc_id']}", "source_id": food["fdc_id"], "source": "usda_fdc",
-             "name": food["name"], "serving_size": "Per 100 g", "portions": food["portions"],
+             "name": (_food_curation or {}).get(str(food["fdc_id"]), {}).get("name_pt" if language == "pt" else "name_en", food["name"]),
+             "source_name": food["name"], "serving_size": "Per 100 g", "portions": food["portions"],
              **{key: food[key] for key in ("calories", "protein_g", "carbs_g", "fat_g")}}
             for _, _, _, food in ranked[:max(1, limit)]]
 
@@ -306,9 +313,9 @@ def search_usda_fdc(query: str, limit: int = 8) -> list[dict]:
     return foods[:limit]
 
 
-def search_food_providers(query: str, limit: int = 12, page: int = 1) -> tuple[list[dict], str]:
+def search_food_providers(query: str, limit: int = 12, page: int = 1, language: str = "en") -> tuple[list[dict], str]:
     """Return offline generic foods first, then current branded/provider listings."""
-    local = search_local_foods(query, min(8, limit)) if page == 1 else []
+    local = search_local_foods(query, min(8, limit), language) if page == 1 else []
     has_usda = bool(os.environ.get("USDA_FDC_API_KEY", "").strip())
     off_failed = False
     usda_failed = False

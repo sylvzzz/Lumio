@@ -205,11 +205,17 @@ class ApiTests(unittest.TestCase):
         logged = self.client.post(f"/api/fitness/recipes/{recipe['id']}/log/", json={'meal_type': 'lunch', 'servings': 2, 'eaten_at': f'{day}T13:00:00+00:00'})
         self.assertEqual(logged.status_code, 200, logged.text)
         self.assertEqual(logged.json()['calories'], 590)
+        proposal = self.client.post('/api/agent/proposals/', json={'chat_id': self.chat, 'request_id': str(uuid4()), 'timezone': 'Europe/Lisbon', 'action': {'kind': 'meal', 'operation': 'create', 'fields': {'recipe_id': recipe['id'], 'recipe_servings': 1, 'meal_type': 'snack', 'eaten_at': f'{day}T15:00:00+00:00'}}})
+        self.assertEqual(proposal.status_code, 200, proposal.text)
+        planned = proposal.json()
+        self.assertEqual(planned['actions'][0]['after']['food_name'], 'Rice bowl')
+        self.assertEqual(planned['actions'][0]['after']['calories'], 295)
+        confirmed = self.client.post(f"/api/agent/plans/{planned['id']}/decision/", json={'revision': 1, 'decision': 'confirm', 'approved': [planned['actions'][0]['id']]})
+        self.assertEqual(confirmed.json()['results'][0]['status'], 'success')
         changed = self.client.put(f"/api/fitness/recipes/{recipe['id']}/", json={**body, 'name': 'Updated rice bowl'})
         self.assertEqual(changed.status_code, 200, changed.text)
         history = self.client.get('/api/fitness/day/', params={'day': day}).json()['meals']
-        self.assertEqual(history[0]['food_name'], 'Rice bowl')
-        self.assertEqual(history[0]['calories'], 590)
+        self.assertEqual(sum(float(meal['calories']) for meal in history if meal['food_name'] == 'Rice bowl'), 885)
         with TestClient(self.api.app) as foreign:
             register(foreign)
             self.assertEqual(foreign.get('/api/fitness/recipes/').json(), [])
@@ -217,13 +223,28 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(foreign.delete(f"/api/fitness/recipes/{recipe['id']}/").status_code, 404)
         self.assertEqual(self.client.delete(f"/api/fitness/recipes/{recipe['id']}/").status_code, 200)
 
+    def test_progress_periods_return_only_real_weight_history(self):
+        today = datetime.now(ZoneInfo('Europe/Lisbon')).date()
+        for days_ago in range(0, 91, 7):
+            recorded_on = (today - timedelta(days=days_ago)).isoformat()
+            response = self.client.post('/api/fitness/weights/', json={'recorded_on': recorded_on, 'weight_kg': 75 - days_ago * 0.01})
+            self.assertEqual(response.status_code, 200, response.text)
+        expected = {'7': 1, '30': 5, '90': 13}
+        for period, count in expected.items():
+            with self.subTest(period=period):
+                result = self.client.get('/api/fitness/progress/', params={'period': period})
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertEqual(len(result.json()['weights']), count)
+                self.assertTrue(all(row['weight_kg'] is not None for row in result.json()['weights']))
+
     def test_food_search_remains_available_from_local_catalogue_offline(self):
         with patch('src.fitness.search_open_food_facts', side_effect=OSError('provider offline')):
             response = self.client.get('/api/fitness/foods/', params={'q': 'arroz cozido'})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn('USDA FoodData Central SR Legacy (public domain)', response.json()['attribution'])
         self.assertTrue(response.json()['foods'])
-        self.assertTrue(response.json()['foods'][0]['name'].lower().startswith('rice, white'))
+        self.assertEqual(response.json()['foods'][0]['name'], 'White rice, cooked')
+        self.assertIn('Rice, white, long-grain', response.json()['foods'][0]['source_name'])
 
     def test_assistant_fitness_meal_batch_uses_approval_and_verified_snapshots(self):
         foods = []
@@ -577,6 +598,42 @@ class ApiTests(unittest.TestCase):
         started = self.client.post(f"/api/fitness/workout-templates/{template['id']}/start/")
         self.assertEqual(started.status_code, 200, started.text)
         self.assertEqual([item['exercise_id'] for item in started.json()['exercises']], template['exercise_ids'])
+
+    def test_large_exercise_catalogue_favorites_templates_and_active_sets(self):
+        filters = self.client.get('/api/fitness/exercises/filters/').json()
+        self.assertGreaterEqual(filters['count'], 900)
+        spider = self.client.get('/api/fitness/exercises/', params={'q': 'Spider Curl'}).json()
+        bayesian = self.client.get('/api/fitness/exercises/', params={'q': 'Bayesian Curl'}).json()
+        bench = self.client.get('/api/fitness/exercises/', params={'q': 'supino'}).json()
+        self.assertTrue(any(item['name'] == 'Spider Curl' for item in spider))
+        self.assertTrue(any(item['name'] == 'Bayesian Curl' for item in bayesian))
+        self.assertTrue(any(item['name'] == 'Barbell Bench Press' for item in bench))
+        exercise = spider[0]
+        detail = self.client.get(f"/api/fitness/exercises/{exercise['id']}/")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()['source'], 'free-exercise-db')
+        favorite = self.client.put(f"/api/fitness/exercises/{exercise['id']}/favorite/", json={'favorite': True})
+        self.assertTrue(favorite.json()['favorite'])
+        self.assertTrue(self.client.get('/api/fitness/exercises/', params={'favorites_only': True}).json())
+        template = self.client.post('/api/fitness/workout-templates/', json={
+            'title': 'Push day', 'exercise_ids': [exercise['id']],
+            'exercise_configs': [{'target_sets': 4, 'rep_min': 6, 'rep_max': 10, 'target_weight_kg': 42.5, 'rest_seconds': 120}],
+        })
+        self.assertEqual(template.status_code, 200, template.text)
+        self.assertEqual(template.json()['exercise_configs'][0]['target_sets'], 4)
+        started = self.client.post(f"/api/fitness/workout-templates/{template.json()['id']}/start/")
+        self.assertEqual(started.status_code, 200, started.text)
+        active_exercise = started.json()['exercises'][0]
+        self.assertEqual(active_exercise['rep_min'], 6)
+        logged = self.client.post(f"/api/fitness/workout-exercises/{active_exercise['id']}/sets/", json={
+            'set_number': 1, 'reps': 8, 'weight_kg': 40, 'set_type': 'warmup', 'rpe': 6, 'rir': 4,
+        })
+        self.assertEqual(logged.status_code, 200, logged.text)
+        self.assertEqual(logged.json()['set_type'], 'warmup')
+        self.assertEqual(logged.json()['rpe'], 6)
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get('/api/fitness/exercises/', params={'favorites_only': True}).json(), [])
 
     def test_stream_confirm_restore_edit_cancel_and_isolation(self):
         reply = {'text': 'I created a task', 'actions': [{'kind': 'task', 'operation': 'create', 'fields': {'title': 'Prepare presentation', 'priority': 'high', 'due_date': '2026-12-25'}}]}

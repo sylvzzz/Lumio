@@ -43,6 +43,8 @@ class EventFields(Contract):
 
 class MealFields(Contract):
     food_id: UUID | None = None
+    recipe_id: UUID | None = None
+    recipe_servings: float | None = Field(default=None, gt=0, le=100)
     quantity_g: float | None = Field(default=None, gt=0, le=20000)
     meal_type: Literal['breakfast', 'lunch', 'dinner', 'snack'] | None = None
     eaten_at: datetime | None = None
@@ -170,10 +172,10 @@ class ActionInput(Contract):
             raise ValueError('Append requires note content')
         model = (NoteInputFields if self.kind == 'note' else FIELD_MODELS[self.kind]).model_validate(self.fields)
         self.fields = model.model_dump(mode='json', exclude_unset=True)
-        if self.kind == 'meal' and self.operation == 'create' and not ({'food_id', 'quantity_g', 'meal_type'} <= set(self.fields) or {'source_planned_item_id'} == set(self.fields)):
-            raise ValueError('Meal creation requires a verified food, quantity and meal type')
+        if self.kind == 'meal' and self.operation == 'create' and not ({'food_id', 'quantity_g', 'meal_type'} <= set(self.fields) or {'recipe_id', 'recipe_servings', 'meal_type'} <= set(self.fields) or {'source_planned_item_id'} == set(self.fields)):
+            raise ValueError('Meal creation requires a verified food or recipe, quantity and meal type')
         if self.kind == 'meal':
-            allowed = {'food_id', 'quantity_g', 'meal_type', 'eaten_at', 'source_planned_item_id'}
+            allowed = {'food_id', 'quantity_g', 'recipe_id', 'recipe_servings', 'meal_type', 'eaten_at', 'source_planned_item_id'}
             if not set(self.fields) <= allowed or (self.operation == 'update' and not self.fields):
                 raise ValueError('Meal actions only accept verified food, quantity, type and date')
         if self.kind == 'meal_plan' and self.operation != 'delete' and not {'title','start_date','end_date','meals'} <= set(self.fields):

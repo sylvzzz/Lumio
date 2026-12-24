@@ -160,6 +160,20 @@ def prepare_fields(db, action: ActionInput, before: dict | None, zone):
         from src.fitness import scale_nutrients
         fields = {} if before is None else writable('meal', before)
         fields.update(action.fields)
+        if fields.get('recipe_id'):
+            recipe = db.fitness_recipe(str(fields['recipe_id']))
+            if not recipe:
+                raise ValueError('Saved recipe no longer exists')
+            servings = float(fields.get('recipe_servings') or 0)
+            if servings <= 0 or not fields.get('meal_type'):
+                raise ValueError('Recipe logging requires servings and a meal type')
+            totals = {key: sum(float(item[f'{key}_per_100g']) * float(item['quantity_g']) / 100 for item in recipe['items']) for key in ('calories', 'protein', 'carbs', 'fat')}
+            amount = servings / float(recipe['servings'])
+            return {'food_name': recipe['name'], 'quantity_g': round(sum(float(item['quantity_g']) for item in recipe['items']) * amount, 2),
+                    'meal_type': fields['meal_type'], 'eaten_at': aware(fields.get('eaten_at') or datetime.now(zone), zone).isoformat(),
+                    'source': 'manual', 'source_id': str(recipe['id']),
+                    'calories': round(totals['calories'] * amount, 2), 'protein_g': round(totals['protein'] * amount, 2),
+                    'carbs_g': round(totals['carbs'] * amount, 2), 'fat_g': round(totals['fat'] * amount, 2)}
         planned_item = db.planned_meal_item(str(fields['source_planned_item_id'])) if fields.get('source_planned_item_id') else None
         if fields.get('source_planned_item_id') and not planned_item:
             raise ValueError('Planned meal item no longer exists')
@@ -225,10 +239,11 @@ def prepare_fields(db, action: ActionInput, before: dict | None, zone):
     if action.kind == 'workout_template':
         if not (fields.get('title') or '').strip() or not fields.get('exercise_ids'):
             raise ValueError('Workout template requires a title and exercises')
-        available = {str(item['id']) for item in db.list_exercises()}
+        catalogue = db.list_exercises(limit=1000)
+        available = {str(item['id']) for item in catalogue}
         if any(str(item) not in available for item in fields['exercise_ids']) or len(set(fields['exercise_ids'])) != len(fields['exercise_ids']):
             raise ValueError('Workout template contains unavailable or duplicate exercise IDs')
-        exercise_names = {str(item['id']): item['name'] for item in db.list_exercises()}
+        exercise_names = {str(item['id']): item['name'] for item in catalogue}
         fields['exercise_names'] = [exercise_names[str(item)] for item in fields['exercise_ids']]
     if action.kind in ('task', 'event') and not (fields.get('title') or '').strip():
         raise ValueError('A title is required')

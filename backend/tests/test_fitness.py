@@ -88,14 +88,16 @@ class FitnessDomainTests(unittest.TestCase):
                 self.assertTrue(foods, query)
                 self.assertTrue(all(food["source"] == "usda_fdc" and food["source_id"] for food in foods))
                 self.assertTrue(all(all(key in food for key in ("calories", "protein_g", "carbs_g", "fat_g")) for food in foods))
-        cooked_rice = search_local_foods("arroz cozido", 5)[0]["name"].casefold()
+        cooked_rice = search_local_foods("arroz cozido", 5, "en")[0]["name"].casefold()
         chicken = search_local_foods("chicken breast", 5)[0]["name"].casefold()
         self.assertIn("cooked", cooked_rice)
+        self.assertEqual(search_local_foods("arroz cozido", 1, "pt")[0]["name"], "Arroz branco cozido")
+        self.assertIn("Rice, white, long-grain", search_local_foods("arroz cozido", 1)[0]["source_name"])
         self.assertNotIn("parboiled", cooked_rice)
         self.assertIn("breast", chicken)
         self.assertNotIn("deli", chicken)
         self.assertIn("raw", chicken)
-        self.assertTrue(search_local_foods("oats", 1)[0]["name"].startswith("Oats ("))
+        self.assertEqual(search_local_foods("oats", 1)[0]["name"], "Oats, dry")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,155 @@
+{
+  "169753": {
+    "name_en": "White rice, cooked",
+    "name_pt": "Arroz branco cozido",
+    "aliases": [
+      "cooked white rice",
+      "arroz cozido"
+    ]
+  },
+  "168935": {
+    "name_en": "White rice, cooked, unsalted",
+    "name_pt": "Arroz branco cozido sem sal",
+    "aliases": [
+      "unsalted cooked rice"
+    ]
+  },
+  "169756": {
+    "name_en": "White rice, dry",
+    "name_pt": "Arroz branco cru",
+    "aliases": [
+      "uncooked white rice",
+      "raw rice"
+    ]
+  },
+  "169759": {
+    "name_en": "Parboiled white rice, cooked",
+    "name_pt": "Arroz branco vaporizado cozido",
+    "aliases": [
+      "parboiled rice"
+    ]
+  },
+  "169751": {
+    "name_en": "Pasta, cooked",
+    "name_pt": "Massa cozida",
+    "aliases": [
+      "cooked pasta",
+      "massa cozida"
+    ]
+  },
+  "169736": {
+    "name_en": "Pasta, dry",
+    "name_pt": "Massa seca",
+    "aliases": [
+      "dry pasta",
+      "massa crua"
+    ]
+  },
+  "171077": {
+    "name_en": "Chicken breast, raw, skinless",
+    "name_pt": "Peito de frango cru sem pele",
+    "aliases": [
+      "raw chicken breast"
+    ]
+  },
+  "171477": {
+    "name_en": "Chicken breast, roasted, skinless",
+    "name_pt": "Peito de frango assado sem pele",
+    "aliases": [
+      "roasted chicken breast",
+      "grilled chicken breast",
+      "peito de frango grelhado"
+    ]
+  },
+  "171287": {
+    "name_en": "Egg, whole, raw",
+    "name_pt": "Ovo inteiro cru",
+    "aliases": [
+      "whole raw egg",
+      "ovo cru"
+    ]
+  },
+  "173944": {
+    "name_en": "Banana, raw",
+    "name_pt": "Banana crua",
+    "aliases": [
+      "fresh banana",
+      "banana fresca"
+    ]
+  },
+  "169705": {
+    "name_en": "Oats, dry",
+    "name_pt": "Aveia seca",
+    "aliases": [
+      "rolled oats",
+      "oatmeal dry",
+      "flocos de aveia"
+    ]
+  },
+  "171413": {
+    "name_en": "Olive oil",
+    "name_pt": "Azeite",
+    "aliases": [
+      "extra virgin olive oil"
+    ]
+  },
+  "174924": {
+    "name_en": "White bread",
+    "name_pt": "Pão branco",
+    "aliases": [
+      "white sandwich bread"
+    ]
+  },
+  "173441": {
+    "name_en": "Milk, 1% fat",
+    "name_pt": "Leite magro (1% gordura)",
+    "aliases": [
+      "low fat milk"
+    ]
+  },
+  "173706": {
+    "name_en": "Tuna, raw",
+    "name_pt": "Atum cru",
+    "aliases": [
+      "fresh tuna"
+    ]
+  },
+  "173180": {
+    "name_en": "Whey protein powder",
+    "name_pt": "Proteína whey em pó",
+    "aliases": [
+      "whey powder"
+    ]
+  },
+  "174265": {
+    "name_en": "Peanut butter, chunky",
+    "name_pt": "Manteiga de amendoim crocante",
+    "aliases": [
+      "chunky peanut butter"
+    ]
+  },
+  "170903": {
+    "name_en": "Greek yogurt, plain, low fat",
+    "name_pt": "Iogurte grego natural meio-gordo",
+    "aliases": [
+      "plain greek yogurt",
+      "iogurte grego natural"
+    ]
+  },
+  "170093": {
+    "name_en": "Potato, baked, flesh and skin",
+    "name_pt": "Batata assada com pele",
+    "aliases": [
+      "baked potato",
+      "batata assada"
+    ]
+  },
+  "170114": {
+    "name_en": "Potato, boiled, with skin",
+    "name_pt": "Batata cozida com pele",
+    "aliases": [
+      "boiled potato",
+      "batata cozida"
+    ]
+  }
+}

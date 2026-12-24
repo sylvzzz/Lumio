@@ -340,18 +340,64 @@ class ExerciseInput(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     muscle_group: str = Field(min_length=1, max_length=80)
     equipment: str = Field(default="Bodyweight", max_length=80)
-    instructions: str = Field(default="", max_length=1200)
+    instructions: str = Field(default="", max_length=6000)
+    name_en: str | None = Field(default=None, max_length=160)
+    name_pt: str | None = Field(default=None, max_length=160)
+    secondary_muscles: list[str] = Field(default_factory=list, max_length=12)
+    category: str = Field(default="strength", max_length=40)
+    movement_pattern: str = Field(default="", max_length=100)
+    aliases: list[str] = Field(default_factory=list, max_length=30)
+
+
+class ExerciseTargetInput(BaseModel):
+    target_sets: int = Field(default=3, ge=1, le=30)
+    rep_min: int = Field(default=8, ge=1, le=1000)
+    rep_max: int = Field(default=12, ge=1, le=1000)
+    target_weight_kg: float | None = Field(default=None, ge=0, le=2000)
+    rest_seconds: int = Field(default=90, ge=0, le=3600)
+    superset_group: int | None = Field(default=None, ge=1, le=30)
+
+
+class WorkoutTemplateInput(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    exercise_ids: list[UUID] = Field(min_length=1, max_length=30)
+    exercise_configs: list[ExerciseTargetInput] = Field(default_factory=list, max_length=30)
+
+
+class WorkoutExerciseReorderInput(BaseModel):
+    exercise_ids: list[UUID] = Field(max_length=30)
+
+
+class WorkoutExerciseUpdateInput(BaseModel):
+    exercise_id: UUID | None = None
+    target_sets: int | None = Field(default=None, ge=1, le=30)
+    rep_min: int | None = Field(default=None, ge=1, le=1000)
+    rep_max: int | None = Field(default=None, ge=1, le=1000)
+    target_weight_kg: float | None = Field(default=None, ge=0, le=2000)
+    rest_seconds: int | None = Field(default=None, ge=0, le=3600)
+    superset_group: int | None = Field(default=None, ge=1, le=30)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class ExerciseFavoriteInput(BaseModel):
+    favorite: bool
 
 
 class WorkoutStartInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     exercise_ids: list[UUID] = Field(default_factory=list, max_length=30)
+    exercise_configs: list[ExerciseTargetInput] = Field(default_factory=list, max_length=30)
 
 
 class WorkoutSetInput(BaseModel):
     set_number: int = Field(ge=1, le=100)
     reps: int = Field(ge=1, le=1000)
     weight_kg: float = Field(ge=0, le=2000)
+    set_type: str = Field(default="working", pattern=r"^(warmup|working|drop|failure)$")
+    rpe: float | None = Field(default=None, ge=1, le=10)
+    rir: int | None = Field(default=None, ge=0, le=10)
+    duration_seconds: int | None = Field(default=None, ge=1, le=86400)
+    distance_km: float | None = Field(default=None, ge=0, le=10000)
 
 
 def _client_ip(request: Request) -> str:
@@ -1477,13 +1523,13 @@ def _fitness_zone() -> ZoneInfo:
 
 
 @app.get("/fitness/foods/", dependencies=[Depends(limit_food_search)])
-def search_fitness_foods(request: Request, q: str, limit: int = 12, page: int = 1) -> dict:
+def search_fitness_foods(request: Request, q: str, limit: int = 12, page: int = 1, lang: str = "en") -> dict:
     _uid(request)
     query = q.strip()
-    if not query or len(query) > 100:
+    if not query or len(query) > 100 or lang not in {"en", "pt"}:
         raise HTTPException(422, "Enter a food name up to 100 characters")
     try:
-        foods, attribution = search_food_providers(query, min(max(limit, 1), 20), min(max(page, 1), 100))
+        foods, attribution = search_food_providers(query, min(max(limit, 1), 20), min(max(page, 1), 100), lang)
     except Exception as exc:
         raise HTTPException(503, "Open Food Facts is temporarily unavailable") from exc
     return {"foods": foods, "attribution": attribution, "page": min(max(page, 1), 100)}
@@ -2032,6 +2078,51 @@ def list_fitness_workout_templates(request: Request) -> list[dict]:
         return db.workout_templates()
 
 
+@app.get("/fitness/workout-templates/{template_id}/")
+def get_fitness_workout_template(template_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        template = db.workout_template(str(template_id))
+        if not template:
+            raise HTTPException(404, "Workout template not found")
+        return template
+
+
+@app.post("/fitness/workout-templates/")
+def create_fitness_workout_template(request: Request, body: WorkoutTemplateInput) -> dict:
+    if body.exercise_configs and len(body.exercise_configs) != len(body.exercise_ids):
+        raise HTTPException(422, "Provide one target configuration per exercise")
+    if any(item.rep_max < item.rep_min for item in body.exercise_configs):
+        raise HTTPException(422, "Maximum repetitions must be at least minimum repetitions")
+    with DB(_uid(request)) as db:
+        try:
+            return db.save_workout_template(body.title.strip(), [str(item) for item in body.exercise_ids], exercise_configs=[item.model_dump() for item in body.exercise_configs])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+@app.put("/fitness/workout-templates/{template_id}/")
+def update_fitness_workout_template(template_id: UUID, request: Request, body: WorkoutTemplateInput) -> dict:
+    if body.exercise_configs and len(body.exercise_configs) != len(body.exercise_ids):
+        raise HTTPException(422, "Provide one target configuration per exercise")
+    if any(item.rep_max < item.rep_min for item in body.exercise_configs):
+        raise HTTPException(422, "Maximum repetitions must be at least minimum repetitions")
+    with DB(_uid(request)) as db:
+        if not db.workout_template(str(template_id)):
+            raise HTTPException(404, "Workout template not found")
+        try:
+            return db.save_workout_template(body.title.strip(), [str(item) for item in body.exercise_ids], str(template_id), [item.model_dump() for item in body.exercise_configs])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/fitness/workout-templates/{template_id}/", status_code=204)
+def delete_fitness_workout_template(template_id: UUID, request: Request) -> None:
+    with DB(_uid(request)) as db:
+        if not db.workout_template(str(template_id)):
+            raise HTTPException(404, "Workout template not found")
+        db.delete_workout_template(str(template_id))
+
+
 @app.get("/fitness/training-plans/")
 def list_fitness_training_plans(request: Request) -> list[dict]:
     with DB(_uid(request)) as db:
@@ -2101,12 +2192,45 @@ def start_fitness_workout_template(template_id: str, request: Request) -> dict:
             raise HTTPException(409, str(exc)) from exc
 
 
+@app.get("/fitness/exercises/filters/")
+def list_fitness_exercise_filters(request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        exercises = db.list_exercises(limit=1000)
+        return {**{key: sorted({str(item[key]) for item in exercises if item.get(key)}) for key in ("muscle_group", "equipment", "category")}, "count": db.exercise_catalogue_count()}
+
+
 @app.get("/fitness/exercises/")
-def list_fitness_exercises(request: Request, q: str = "") -> list[dict]:
+def list_fitness_exercises(request: Request, q: str = "", muscle: str = "", equipment: str = "", category: str = "", favorites_only: bool = False, page: int = 1) -> list[dict]:
     if len(q) > 80:
         raise HTTPException(422, "Search is too long")
     with DB(_uid(request)) as db:
-        return db.list_exercises(q.strip())
+        return db.list_exercises(q.strip(), muscle=muscle.strip(), equipment=equipment.strip(), category=category.strip(), favorites_only=favorites_only, offset=(min(max(page, 1), 100)-1)*60)
+
+
+@app.get("/fitness/exercises/{exercise_id}/")
+def get_fitness_exercise(exercise_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        exercise = db.exercise_detail(str(exercise_id))
+        if not exercise:
+            raise HTTPException(404, "Exercise not found")
+        return exercise
+
+
+@app.put("/fitness/exercises/{exercise_id}/favorite/")
+def set_fitness_exercise_favorite(exercise_id: UUID, request: Request, body: ExerciseFavoriteInput) -> dict:
+    with DB(_uid(request)) as db:
+        if not db.exercise_detail(str(exercise_id)):
+            raise HTTPException(404, "Exercise not found")
+        db.set_exercise_favorite(str(exercise_id), body.favorite)
+        return {"exercise_id": str(exercise_id), "favorite": body.favorite}
+
+
+@app.get("/fitness/exercises/{exercise_id}/history/")
+def get_fitness_exercise_history(exercise_id: UUID, request: Request) -> list[dict]:
+    with DB(_uid(request)) as db:
+        if not db.exercise_detail(str(exercise_id)):
+            raise HTTPException(404, "Exercise not found")
+        return db.exercise_history(str(exercise_id))
 
 
 @app.post("/fitness/exercises/")
@@ -2123,9 +2247,12 @@ def get_active_fitness_workout(request: Request) -> dict | None:
 
 @app.post("/fitness/workouts/active/")
 def start_fitness_workout(request: Request, body: WorkoutStartInput) -> dict:
+    if body.exercise_configs and len(body.exercise_configs) != len(body.exercise_ids):
+        raise HTTPException(422, "Exercise targets must match the selected exercises")
     with DB(_uid(request)) as db:
         try:
-            return db.start_active_workout(body.title.strip(), [str(item) for item in body.exercise_ids])
+            configs = {str(exercise_id): config.model_dump() for exercise_id, config in zip(body.exercise_ids, body.exercise_configs)}
+            return db.start_active_workout(body.title.strip(), [str(item) for item in body.exercise_ids], configs)
         except ValueError as exc:
             raise HTTPException(404, "Exercise not found") from exc
 
@@ -2144,6 +2271,42 @@ def add_fitness_workout_exercise(session_id: str, request: Request, body: dict) 
         return result
 
 
+@app.patch("/fitness/workouts/{session_id}/exercises/reorder/")
+def reorder_fitness_workout_exercises(session_id: UUID, request: Request, body: WorkoutExerciseReorderInput) -> dict:
+    with DB(_uid(request)) as db:
+        try:
+            workout = db.reorder_workout_exercises(str(session_id), [str(item) for item in body.exercise_ids])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not workout:
+            raise HTTPException(404, "Active workout not found")
+        return workout
+
+
+@app.patch("/fitness/workout-exercises/{exercise_id}/")
+def update_fitness_workout_exercise(exercise_id: UUID, request: Request, body: WorkoutExerciseUpdateInput) -> dict:
+    values = body.model_dump(exclude_unset=True)
+    if not values:
+        raise HTTPException(422, "No exercise changes provided")
+    if values.get("rep_min") is not None and values.get("rep_max", values["rep_min"]) < values["rep_min"]:
+        raise HTTPException(422, "Maximum repetitions must be at least minimum repetitions")
+    with DB(_uid(request)) as db:
+        try:
+            result = db.update_workout_exercise(str(exercise_id), {key: str(value) if key == "exercise_id" and value is not None else value for key, value in values.items()})
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not result:
+            raise HTTPException(404, "Active workout exercise not found")
+        return result
+
+
+@app.delete("/fitness/workouts/{session_id}/exercises/{exercise_id}/", status_code=204)
+def delete_fitness_workout_exercise(session_id: UUID, exercise_id: UUID, request: Request) -> None:
+    with DB(_uid(request)) as db:
+        if not db.remove_workout_exercise(str(session_id), str(exercise_id)):
+            raise HTTPException(404, "Active workout exercise not found")
+
+
 @app.post("/fitness/workout-exercises/{exercise_id}/sets/")
 def log_fitness_workout_set(exercise_id: str, request: Request, body: WorkoutSetInput) -> dict:
     try:
@@ -2151,7 +2314,7 @@ def log_fitness_workout_set(exercise_id: str, request: Request, body: WorkoutSet
     except ValueError as exc:
         raise HTTPException(404, "Exercise not found") from exc
     with DB(_uid(request)) as db:
-        result = db.log_workout_set(exercise_id, body.set_number, body.reps, body.weight_kg)
+        result = db.log_workout_set(exercise_id, body.set_number, body.reps, body.weight_kg, body.set_type, body.rpe, body.rir, body.duration_seconds, body.distance_km)
         if result is None:
             raise HTTPException(404, "Active workout exercise not found")
         return result
