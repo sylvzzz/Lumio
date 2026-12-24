@@ -123,7 +123,7 @@ class FitnessProfileInput(BaseModel):
     target_weight_kg: float | None = Field(default=None, ge=20, le=500)
     target_date: date | None = None
     weekly_rate_kg: float | None = Field(default=None, ge=-2, le=2)
-    onboarding_step: int | None = Field(default=None, ge=0, le=7)
+    onboarding_step: int | None = Field(default=None, ge=0, le=30)
     onboarding_completed: bool | None = None
     onboarding_skipped: bool | None = None
 
@@ -1702,8 +1702,8 @@ def get_fitness_goal_history(request: Request, limit: int = 50) -> list[dict]:
 
 @app.get("/fitness/progress/")
 def get_fitness_progress(request: Request, period: str = "30") -> dict:
-    if period not in {"7", "30", "90", "365", "all"}:
-        raise HTTPException(422, "Choose 7, 30, 90, 365 or all")
+    if period not in {"7", "30", "90", "180", "365", "all"}:
+        raise HTTPException(422, "Choose 7, 30, 90, 180, 365 or all")
     zone = _fitness_zone()
     today = datetime.now(zone).date()
     start = today - timedelta(days=int(period) - 1) if period != "all" else None

@@ -241,13 +241,22 @@ class ApiTests(unittest.TestCase):
             recorded_on = (today - timedelta(days=days_ago)).isoformat()
             response = self.client.post('/api/fitness/weights/', json={'recorded_on': recorded_on, 'weight_kg': 75 - days_ago * 0.01})
             self.assertEqual(response.status_code, 200, response.text)
-        expected = {'7': 1, '30': 5, '90': 13}
+        expected = {'7': 1, '30': 5, '90': 13, '180': 13}
         for period, count in expected.items():
             with self.subTest(period=period):
                 result = self.client.get('/api/fitness/progress/', params={'period': period})
                 self.assertEqual(result.status_code, 200, result.text)
                 self.assertEqual(len(result.json()['weights']), count)
                 self.assertTrue(all(row['weight_kg'] is not None for row in result.json()['weights']))
+                self.assertIn('water', result.json())
+        logged = self.client.post('/api/fitness/water/', json={'amount_ml': 250})
+        self.assertEqual(logged.status_code, 200, logged.text)
+        self.assertEqual(self.client.get('/api/fitness/progress/', params={'period': '7'}).json()['water'][0]['amount_ml'], 250)
+
+    def test_onboarding_progress_accepts_single_question_steps(self):
+        response = self.client.patch('/api/fitness/profile/', json={'onboarding_step': 13})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['onboarding_step'], 13)
 
     def test_food_search_remains_available_from_local_catalogue_offline(self):
         with patch('src.fitness.search_open_food_facts', side_effect=OSError('provider offline')):

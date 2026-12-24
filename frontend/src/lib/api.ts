@@ -181,7 +181,7 @@ export interface WeightEntry { id: string; recorded_on: string; weight_kg: numbe
 export interface WaterEntry { id: string; logged_at: string; amount_ml: number }
 export interface WaterDay { date: string; entries: WaterEntry[]; total_ml: number; target_ml: number | null }
 export interface NutritionGoalHistory extends NutritionValues { id: string; source: 'manual' | 'calculated'; created_at: string }
-export interface FitnessProgress { weights: WeightEntry[]; nutrition: Array<{ date: string; calories: number; protein_g: number; carbs_g: number; fat_g: number }>; workouts: Array<{ date: string; count: number; volume_kg_reps: number }> }
+export interface FitnessProgress { weights: WeightEntry[]; nutrition: Array<{ date: string; calories: number; protein_g: number; carbs_g: number; fat_g: number }>; water: Array<{ date: string; amount_ml: number }>; workouts: Array<{ date: string; count: number; volume_kg_reps: number }> }
 export interface FitnessDay { date: string; meals: MealEntry[]; totals: NutritionValues; goals: NutritionGoals }
 export interface PlannedFood { id: string; food_id: string; food_name: string; source: string; source_id: string | null; quantity_g: number; calories_per_100g: number; protein_per_100g: number; carbs_per_100g: number; fat_per_100g: number; consumed: boolean }
 export interface PlannedMeal { id: string; planned_date: string; meal_type: MealEntry['meal_type']; title: string; totals: NutritionValues; items: (PlannedFood & NutritionValues)[] }
@@ -369,7 +369,7 @@ export const api = {
     saveGoals: (goals: NutritionValues & { source?: 'manual' | 'calculated' }) => mutate<NutritionGoals>('/fitness/goals/', 'PUT', goals),
     goalPreview: (input: { age: number; height_cm: number; weight_kg: number; equation: 'male' | 'female'; activity_level: string; goal: string; target_weight_kg?: number | null; target_date?: string | null; duration_weeks?: number | null; weekly_rate_kg?: number | null }) => mutate<NutritionTargetPreview>('/fitness/goals/preview/', 'POST', input),
     goalHistory: () => fetchJSON<NutritionGoalHistory[]>('/fitness/goals/history/'),
-    progress: (period: '7' | '30' | '90' | '365' | 'all') => fetchJSON<FitnessProgress>(`/fitness/progress/?period=${period}`),
+    progress: (period: '7' | '30' | '90' | '180' | '365' | 'all') => fetchJSON<FitnessProgress>(`/fitness/progress/?period=${period}`),
     weightEntries: (start?: string, end?: string) => fetchJSON<WeightEntry[]>(`/fitness/weights/${start || end ? `?${new URLSearchParams({ ...(start ? { start } : {}), ...(end ? { end } : {}) })}` : ''}`),
     saveWeight: (entry: Pick<WeightEntry, 'recorded_on' | 'weight_kg'>, id?: string) => mutate<WeightEntry>(`/fitness/weights/${id ? `${id}/` : ''}`, id ? 'PATCH' : 'POST', entry),
     deleteWeight: (id: string) => mutate<void>(`/fitness/weights/${id}/`, 'DELETE'),
@@ -421,6 +421,7 @@ export const api = {
     exerciseFilters: () => fetchJSON<ExerciseFilters>('/fitness/exercises/filters/'),
     exercises: (query = '', filters: { muscle?: string; equipment?: string; category?: string; favorites_only?: boolean; page?: number } = {}) => fetchJSON<Exercise[]>(`/fitness/exercises/?${new URLSearchParams({ q: query, ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined && value !== '')) as Record<string, string> })}`),
     exercise: (id: string) => fetchJSON<ExerciseDetail>(`/fitness/exercises/${id}/`),
+    exerciseHistory: (id: string) => fetchJSON<Array<ExerciseSet & { workout_id: string; title: string; started_at: string }>>(`/fitness/exercises/${id}/history/`),
     favoriteExercise: (id: string, favorite: boolean) => mutate<{ exercise_id: string; favorite: boolean }>(`/fitness/exercises/${id}/favorite/`, 'PUT', { favorite }),
     createExercise: (exercise: Omit<Exercise, 'id' | 'custom'>) => mutate<Exercise>('/fitness/exercises/', 'POST', exercise),
     activeWorkout: () => fetchJSON<WorkoutDetail | null>('/fitness/workouts/active/'),

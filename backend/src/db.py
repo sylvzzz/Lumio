@@ -371,8 +371,9 @@ class DB:
     def fitness_progress(self, start: date | None, end: date, tz_name: str) -> dict:
         weights = self.weight_entries(start, end)
         nutrition = self.fetch_all("SELECT (eaten_at AT TIME ZONE %s)::date AS date,ROUND(SUM(calories),2) AS calories,ROUND(SUM(protein_g),2) AS protein_g,ROUND(SUM(carbs_g),2) AS carbs_g,ROUND(SUM(fat_g),2) AS fat_g FROM meal_entries WHERE (%s::date IS NULL OR (eaten_at AT TIME ZONE %s)::date >= %s) AND (eaten_at AT TIME ZONE %s)::date <= %s GROUP BY 1 ORDER BY 1", [tz_name,start,tz_name,start,tz_name,end])
+        water = self.fetch_all("SELECT (logged_at AT TIME ZONE %s)::date AS date,SUM(amount_ml) AS amount_ml FROM fitness_water_entries WHERE (%s::date IS NULL OR (logged_at AT TIME ZONE %s)::date >= %s) AND (logged_at AT TIME ZONE %s)::date <= %s GROUP BY 1 ORDER BY 1", [tz_name,start,tz_name,start,tz_name,end])
         workouts = self.fetch_all("SELECT (s.started_at AT TIME ZONE %s)::date AS date,COUNT(DISTINCT s.id) AS count,COALESCE(SUM(ws.weight_kg*ws.reps),0) AS volume_kg_reps FROM workout_sessions s LEFT JOIN workout_exercises we ON we.session_id=s.id LEFT JOIN workout_sets ws ON ws.workout_exercise_id=we.id WHERE s.ended_at IS NOT NULL AND (%s::date IS NULL OR (s.started_at AT TIME ZONE %s)::date >= %s) AND (s.started_at AT TIME ZONE %s)::date <= %s GROUP BY 1 ORDER BY 1", [tz_name,start,tz_name,start,tz_name,end])
-        return {"weights": weights, "nutrition": nutrition, "workouts": workouts}
+        return {"weights": weights, "nutrition": nutrition, "water": water, "workouts": workouts}
 
     def list_meals(self, start: datetime, end: datetime) -> list[dict]:
         return self.fetch_all(
