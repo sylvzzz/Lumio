@@ -517,6 +517,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(confirmed.json()['results'][0]['status'], 'success', confirmed.text)
         self.assertEqual(self.client.get('/api/fitness/training-plans/').status_code, 200)
 
+    def test_global_search_finds_fitness_destinations_and_completed_workout_edits_are_owned(self):
+        nutrition = self.client.get('/api/search/', params={'q': 'protein'}).json()['results']
+        self.assertTrue(any(row['url'] == '/fitness?tab=nutrition' and row['type'] == 'fitness' for row in nutrition))
+        training = self.client.get('/api/search/', params={'q': 'spider curl'}).json()['results']
+        self.assertTrue(any(row['url'] == '/fitness?tab=workouts' for row in training))
+        progress = self.client.get('/api/search/', params={'q': 'weight'}).json()['results']
+        self.assertTrue(any(row['url'] == '/fitness?tab=progress' for row in progress))
+
+        started = datetime.now(timezone.utc) - timedelta(minutes=45)
+        workout = self.client.post('/api/fitness/workouts/', json={'title': 'Push day', 'started_at': started.isoformat(), 'notes': 'Original'}).json()
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.patch(f"/api/fitness/workouts/{workout['id']}/", json={'title': 'Changed', 'notes': ''}).status_code, 404)
+            self.assertEqual(foreign.delete(f"/api/fitness/workouts/{workout['id']}/").status_code, 404)
+        updated = self.client.patch(f"/api/fitness/workouts/{workout['id']}/", json={'title': 'Push day A', 'notes': 'Edited'})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()['title'], 'Push day A')
+        self.assertEqual(self.client.delete(f"/api/fitness/workouts/{workout['id']}/").status_code, 204)
+
     def test_calendar_slots_bulk_preview_confirmation_and_stale_conflict(self):
         exercise = self.client.get('/api/fitness/exercises/', params={'q': 'bench'}).json()[0]
         start = (datetime.now(ZoneInfo('Europe/Lisbon')).date() + timedelta(days=7))

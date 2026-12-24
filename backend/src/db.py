@@ -694,6 +694,12 @@ class DB:
     def create_workout(self, title: str, started_at: datetime, notes: str = "", active: bool = False) -> dict:
         return self.fetch_one("INSERT INTO workout_sessions (user_id,title,started_at,ended_at,notes) VALUES (%s,%s,%s,%s,%s) RETURNING id,title,started_at,ended_at,notes", [self.user_id,title,started_at,None if active else started_at,notes])
 
+    def update_completed_workout(self, session_id: str, title: str, notes: str) -> dict | None:
+        return self.fetch_one("UPDATE workout_sessions SET title=%s,notes=%s WHERE id=%s AND ended_at IS NOT NULL RETURNING id,title,started_at,ended_at,notes", [title,notes,session_id])
+
+    def delete_completed_workout(self, session_id: str) -> bool:
+        return self.fetch_one("DELETE FROM workout_sessions WHERE id=%s AND ended_at IS NOT NULL RETURNING id", [session_id]) is not None
+
     def list_exercises(self, query: str = "", *, muscle: str = "", equipment: str = "", category: str = "", favorites_only: bool = False, limit: int = 60, offset: int = 0) -> list[dict]:
         folded = "".join(char for char in unicodedata.normalize("NFKD", query.casefold()) if not unicodedata.combining(char))
         accents = "'áàãâäéèêëíìîïóòõôöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'"

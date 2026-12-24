@@ -59,15 +59,19 @@ def suggest_nutrition_targets(age: int, height_cm: float, weight_kg: float, equa
     calories = maintenance + adjustments[goal]
     if calories < 1000:
         raise ValueError("The estimate is below 1,000 kcal/day; set targets manually with qualified support")
-    protein_per_kg = 1.4 if activity_level in {"moderate", "active", "very_active"} else 0.8
+    protein_per_kg = (1.4 if activity_level in {"moderate", "active", "very_active"} else 0.8) * 1.25
     protein = round(min(weight_kg * protein_per_kg, calories * 0.35 / 4))
-    carbs = round(calories * 0.45 / 4)
-    fat = max(0, round((calories - protein * 4 - carbs * 4) / 9))
+    baseline_protein = round(min(weight_kg * protein_per_kg / 1.25, calories * 0.35 / 4))
+    baseline_carbs = round(calories * 0.45 / 4)
+    baseline_fat = max(0, round((calories - baseline_protein * 4 - baseline_carbs * 4) / 9))
+    fat = max(round(calories * 0.20 / 9), round(baseline_fat * 0.85))
+    carbs = max(0, round((calories - protein * 4 - fat * 9) / 4))
     return {"resting_kcal": round(resting), "maintenance_kcal": maintenance, "calories": calories,
             "protein_g": protein, "carbs_g": carbs, "fat_g": fat,
             "assumptions": {"activity_factor": factors[activity_level], "goal_adjustment_kcal": adjustments[goal],
                             "exercise_included_in_activity": True, "protein_g_per_kg": protein_per_kg,
-                            "carbohydrate_energy_fraction": 0.45, "fat_energy_fraction": "remaining 20–45%",
+                            "protein_adjustment_percent": 25, "fat_adjustment_percent": 15,
+                            "fat_minimum_energy_fraction": 0.20,
                             "estimated_weeks": estimated_weeks,
                             "source": "Mifflin-St Jeor; see docs/ROADMAP.md"}}
 

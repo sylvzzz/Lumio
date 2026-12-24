@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useReducedMotion, motion, AnimatePresence } from 'framer-motion'
-import { Search, Moon, Sun, Settings, StickyNote, FileText, ArrowRight, Calendar } from 'lucide-react'
+import { Search, Moon, Sun, Settings, StickyNote, FileText, ArrowRight, Calendar, Dumbbell } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useT, useUser } from '@/hooks/useUser'
 
 interface SearchResult {
   id: string
-  type: 'note' | 'document' | 'email' | 'calendar'
+  type: 'note' | 'document' | 'email' | 'calendar' | 'fitness'
   title: string
   preview: string
   url: string
@@ -91,6 +91,7 @@ export function TopHeader() {
 
   // --- CALENDAR ICON FOR SEARCH RESULTS ---
   const resultIcon = (url: string) => {
+    if (url.startsWith('/fitness')) return <Dumbbell className="w-4 h-4 text-accent" />
     if (url === '/calendar') return <Calendar className="w-4 h-4 text-orange-500" />
     if (url === '/notes' || url === '/tasks') return <StickyNote className="w-4 h-4 text-accent" />
     return <FileText className="w-4 h-4 text-red-500" />

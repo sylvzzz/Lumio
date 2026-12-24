@@ -406,6 +406,8 @@ export const api = {
     updatePlannedItem: (id: string, values: { quantity_g?: number; food_id?: string }) => mutate<MealPlan>(`/fitness/planned-meal-items/${id}/`, 'PATCH', values),
     consumePlannedMeal: (id: string, quantities: Record<string, number> = {}) => mutate<MealEntry[]>(`/fitness/planned-meals/${id}/consume/`, 'POST', { quantities }),
     workouts: () => fetchJSON<WorkoutSession[]>('/fitness/workouts/'),
+    updateWorkout: (id: string, values: { title: string; notes: string }) => mutate<WorkoutSession>(`/fitness/workouts/${id}/`, 'PATCH', values),
+    deleteWorkout: (id: string) => mutate<void>(`/fitness/workouts/${id}/`, 'DELETE'),
     workoutTemplates: () => fetchJSON<WorkoutTemplate[]>('/fitness/workout-templates/'),
     saveWorkoutTemplate: (template: { title: string; exercise_ids: string[]; exercise_configs: ExerciseTarget[] }, id?: string) => mutate<WorkoutTemplate>(`/fitness/workout-templates/${id ? `${id}/` : ''}`, id ? 'PUT' : 'POST', template),
     deleteWorkoutTemplate: (id: string) => mutate<void>(`/fitness/workout-templates/${id}/`, 'DELETE'),

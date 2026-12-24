@@ -88,7 +88,7 @@ class NutritionTargetPreviewInput(BaseModel):
     activity_level: str = Field(pattern=r"^(sedentary|light|moderate|active|very_active)$")
     goal: str = Field(pattern=r"^(lose_weight|gain_weight|maintain|recomposition|general_fitness|track_only)$")
     pregnant_or_breastfeeding: bool = False
-    target_weight_kg: float | None = Field(default=None, ge=20, le=500)
+    target_weight_kg: float | None = Field(default=None, ge=50, le=500)
     target_date: date | None = None
     duration_weeks: int | None = Field(default=None, ge=1, le=260)
     weekly_rate_kg: float | None = Field(default=None, ge=-2, le=2)
@@ -120,7 +120,7 @@ class FitnessProfileInput(BaseModel):
     measurement_system: str = Field(default="metric", pattern=r"^(metric|imperial)$")
     energy_equation: str | None = Field(default=None, pattern=r"^(male|female)$")
     goal_type: str | None = Field(default=None, pattern=r"^(lose_weight|gain_weight|maintain|build_muscle|recomposition|general_fitness|track_only)$")
-    target_weight_kg: float | None = Field(default=None, ge=20, le=500)
+    target_weight_kg: float | None = Field(default=None, ge=50, le=500)
     target_date: date | None = None
     weekly_rate_kg: float | None = Field(default=None, ge=-2, le=2)
     onboarding_step: int | None = Field(default=None, ge=0, le=30)
@@ -333,6 +333,11 @@ class FitnessFoodInput(BaseModel):
 class WorkoutInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     started_at: datetime | None = None
+    notes: str = Field(default="", max_length=2000)
+
+
+class WorkoutEditInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
     notes: str = Field(default="", max_length=2000)
 
 
@@ -2254,6 +2259,22 @@ def get_fitness_workout(session_id: UUID, request: Request) -> dict:
         return workout
 
 
+@app.patch("/fitness/workouts/{session_id}/")
+def edit_fitness_workout(session_id: UUID, request: Request, body: WorkoutEditInput) -> dict:
+    with DB(_uid(request)) as db:
+        workout = db.update_completed_workout(str(session_id), body.title.strip(), body.notes)
+        if not workout:
+            raise HTTPException(404, "Completed workout not found")
+        return workout
+
+
+@app.delete("/fitness/workouts/{session_id}/", status_code=204)
+def delete_fitness_workout(session_id: UUID, request: Request) -> None:
+    with DB(_uid(request)) as db:
+        if not db.delete_completed_workout(str(session_id)):
+            raise HTTPException(404, "Completed workout not found")
+
+
 @app.post("/fitness/workouts/active/")
 def start_fitness_workout(request: Request, body: WorkoutStartInput) -> dict:
     if body.exercise_configs and len(body.exercise_configs) != len(body.exercise_ids):
@@ -2715,18 +2736,21 @@ def search(request: Request, q: str = "") -> dict:
         {"title": {"pt": "Documentos", "en": "Documents"}, "url": "/documents", "keywords": ["documento", "documentos", "document", "documents", "ficheiro", "ficheiros", "file", "files"]},
         {"title": {"pt": "Calendário", "en": "Calendar"}, "url": "/calendar", "keywords": ["calendario", "agenda", "evento", "eventos", "calendar", "event", "events"]},
         {"title": {"pt": "Tarefas", "en": "Tasks"}, "url": "/tasks", "keywords": ["tarefa", "tarefas", "task", "tasks"]},
+        {"title": {"pt": "Alimentação", "en": "Nutrition"}, "url": "/fitness?tab=nutrition", "keywords": ["fitness", "alimentação", "alimentacao", "nutrição", "nutricao", "nutrition", "food", "foods", "refeição", "refeicoes", "meal", "meals", "receita", "receitas", "recipe", "recipes", "calorias", "calories", "proteína", "proteina", "protein", "água", "agua", "water", "banana", "arroz", "rice", "ovo", "egg", "frango", "chicken"]},
+        {"title": {"pt": "Treinos", "en": "Workouts"}, "url": "/fitness?tab=workouts", "keywords": ["treino", "treinos", "workout", "workouts", "exercício", "exercicio", "exercises", "exercise", "programa de treino", "training plan", "spider curl", "bayesian curl", "bench press", "supino", "biceps", "bíceps", "curl"]},
+        {"title": {"pt": "Progresso Fitness", "en": "Fitness progress"}, "url": "/fitness?tab=progress", "keywords": ["peso", "weight", "progresso", "progress", "evolução", "evolucao", "measurement", "measurements"]},
         {"title": {"pt": "Emails", "en": "Emails"}, "url": "/inbox", "keywords": ["email", "emails", "inbox"]},
         {"title": {"pt": "Lumio", "en": "Lumio"}, "url": "/lumio", "keywords": ["lumio", "chat", "ia", "ai", "assistente", "assistant"]},
         {"title": {"pt": "FAQ", "en": "FAQ"}, "url": "/faq", "keywords": ["faq", "ajuda", "help", "como usar", "how to use", "perguntas", "questions"]},
     ]
 
     for p in pages:
-        if query in p["title"][lang].lower() or any(k in query for k in p["keywords"]):
+        if query in p["title"][lang].lower() or any(query in k or k in query for k in p["keywords"]):
             key = p["url"]
             if key not in seen:
                 out.append({
                     "id": key,
-                    "type": "note",
+                    "type": "fitness" if key.startswith("/fitness") else "note",
                     "title": p["title"][lang],
                     "preview": t["src_page"],
                     "url": p["url"]

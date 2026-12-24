@@ -300,3 +300,23 @@ html [data-sonner-toast][data-styled='true'] [data-description] {
     animation: none;
   }
 }
+
+button:not(:disabled), a[href], [role='tab'], [role='checkbox'] {
+  -webkit-tap-highlight-color: transparent;
+  transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+  transition-duration: 140ms;
+  transition-timing-function: var(--ease-out-strong);
+}
+
+button:not(:disabled):active, a[href]:active, [role='tab']:active, [role='checkbox']:active {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled), a[href], [role='tab'], [role='checkbox'] {
+    transition-duration: 0.01ms;
+  }
+  button:not(:disabled):active, a[href]:active, [role='tab']:active, [role='checkbox']:active {
+    transform: none;
+  }
+}

@@ -12,7 +12,11 @@ class FitnessDomainTests(unittest.TestCase):
         self.assertEqual(result["resting_kcal"], 1452)
         self.assertEqual(result["maintenance_kcal"], 2250)
         self.assertEqual(result["calories"], 1950)
-        self.assertEqual(result["protein_g"], 98)
+        self.assertEqual(result["protein_g"], 122)
+        self.assertEqual(result["fat_g"], 65)
+        self.assertEqual(result["assumptions"]["protein_adjustment_percent"], 25)
+        self.assertEqual(result["assumptions"]["fat_adjustment_percent"], 15)
+        self.assertLessEqual(abs(result["protein_g"] * 4 + result["carbs_g"] * 4 + result["fat_g"] * 9 - result["calories"]), 10)
         self.assertTrue(result["assumptions"]["exercise_included_in_activity"])
 
     def test_goal_preview_blocks_out_of_scope_adults_and_low_intake(self):
