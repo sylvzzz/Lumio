@@ -188,9 +188,9 @@ export interface PlannedMeal { id: string; planned_date: string; meal_type: Meal
 export interface MealPlan { id: string; title: string; start_date: string; end_date: string; source_document_id: string | null; meals: PlannedMeal[] }
 export interface ShoppingListItem { id: string; food_id: string | null; food_name: string; source: string; source_id: string | null; quantity_g: number | null; purchased: boolean; manually_added: boolean; position: number }
 export interface ShoppingList { id: string; plan_id: string | null; note_id: string | null; title: string; start_date: string; end_date: string; items: ShoppingListItem[] }
-export interface WorkoutSession { id: string; title: string; started_at: string; ended_at: string | null; notes: string }
+export interface WorkoutSession { id: string; title: string; started_at: string; ended_at: string | null; notes: string; duration_minutes?: number; exercise_count?: number; set_count?: number; total_reps?: number; volume_kg_reps?: number }
 export interface ExerciseSet { id: string; set_number: number; reps: number; weight_kg: number; set_type: 'warmup' | 'working' | 'drop' | 'failure'; rpe?: number | null; rir?: number | null; duration_seconds?: number | null; distance_km?: number | null; completed_at: string }
-export interface WorkoutExercise { id: string; exercise_id: string; name: string; muscle_group: string; secondary_muscles?: string[]; equipment: string; instructions: string; position: number; target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number; superset_group?: number | null; notes?: string; sets: ExerciseSet[]; previous?: { reps: number; weight_kg: number } | null }
+export interface WorkoutExercise { id: string; exercise_id: string; name: string; muscle_group: string; secondary_muscles?: string[]; equipment: string; category?: string; instructions: string; position: number; target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number; superset_group?: number | null; notes?: string; sets: ExerciseSet[]; previous?: { reps: number; weight_kg: number } | null; previous_sets?: ExerciseSet[]; records?: { heaviest_kg: number | null; best_reps: number | null; best_set_volume: number | null; best_session_volume: number | null; estimated_1rm_kg: number | null } }
 export interface WorkoutDetail extends WorkoutSession { exercises: WorkoutExercise[] }
 export interface Exercise { id: string; name: string; source_name?: string; source?: string; source_id?: string | null; muscle_group: string; secondary_muscles?: string[]; equipment: string; category?: string; movement_pattern?: string; aliases?: string[]; instructions: string; custom: boolean; favorite?: boolean }
 export interface ExerciseTarget { target_sets: number; rep_min: number; rep_max: number; target_weight_kg: number | null; rest_seconds: number; superset_group?: number | null }
@@ -424,12 +424,14 @@ export const api = {
     favoriteExercise: (id: string, favorite: boolean) => mutate<{ exercise_id: string; favorite: boolean }>(`/fitness/exercises/${id}/favorite/`, 'PUT', { favorite }),
     createExercise: (exercise: Omit<Exercise, 'id' | 'custom'>) => mutate<Exercise>('/fitness/exercises/', 'POST', exercise),
     activeWorkout: () => fetchJSON<WorkoutDetail | null>('/fitness/workouts/active/'),
+    workout: (id: string) => fetchJSON<WorkoutDetail>(`/fitness/workouts/${id}/`),
     startWorkout: (title: string, exercise_ids: string[], exercise_configs: ExerciseTarget[] = []) => mutate<WorkoutDetail>('/fitness/workouts/active/', 'POST', { title, exercise_ids, exercise_configs }),
     addWorkoutExercise: (sessionId: string, exerciseId: string) => mutate<WorkoutExercise>(`/fitness/workouts/${sessionId}/exercises/`, 'POST', { exercise_id: exerciseId }),
     updateWorkoutExercise: (id: string, values: Partial<ExerciseTarget & { exercise_id: string; notes: string }>) => mutate<WorkoutDetail>(`/fitness/workout-exercises/${id}/`, 'PATCH', values),
     reorderWorkoutExercises: (sessionId: string, exercise_ids: string[]) => mutate<WorkoutDetail>(`/fitness/workouts/${sessionId}/exercises/reorder/`, 'PATCH', { exercise_ids }),
     deleteWorkoutExercise: (sessionId: string, exerciseId: string) => mutate<void>(`/fitness/workouts/${sessionId}/exercises/${exerciseId}/`, 'DELETE'),
     logSet: (exerciseId: string, set_number: number, reps: number, weight_kg: number, extra: Partial<Pick<ExerciseSet, 'set_type' | 'rpe' | 'rir' | 'duration_seconds' | 'distance_km'>> = {}) => mutate<ExerciseSet>(`/fitness/workout-exercises/${exerciseId}/sets/`, 'POST', { set_number, reps, weight_kg, ...extra }),
+    deleteSet: (exerciseId: string, set_number: number) => mutate<void>(`/fitness/workout-exercises/${exerciseId}/sets/${set_number}/`, 'DELETE'),
     finishWorkout: (sessionId: string) => mutate<WorkoutSession>(`/fitness/workouts/${sessionId}/finish/`, 'POST', {}),
   },
   documents: {
