@@ -332,3 +332,24 @@ button:not(:disabled):active, a[href]:active, [role='tab']:active, [role='checkb
 .dashboard-water-wave {
   animation: dashboard-water-wave-motion 3s linear infinite;
 }
+
+.fitness-flexed-arm svg {
+  transition: transform 180ms var(--ease-out-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .fitness-flexed-arm:hover svg {
+    transform: scale(1.05) rotate(-3deg);
+  }
+}
+
+.fitness-flexed-arm:active svg {
+  transform: scale(0.97) rotate(2deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fitness-flexed-arm svg {
+    transition: none;
+    transform: none;
+  }
+}
