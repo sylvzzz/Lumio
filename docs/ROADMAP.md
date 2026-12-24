@@ -25,7 +25,7 @@ Branch `feature/fitness-nutrition`, implementation baseline `f0cfb3d`. Keep rema
 - [ ] Phase 18: refine accessible microinteractions with reduced-motion support.
 - [ ] Phase 19: complete PT-PT and English coverage without mixed-language views.
 - [ ] Phase 20: complete existing-user, PT-PT and all required viewport/theme browser journeys; new-user English flow is verified.
-- [ ] Phase 21: complete final full-suite verification and local milestone commits; screenshots are captured.
+- [x] Phase 21: complete final full-suite verification and local milestone commits; screenshots are captured.
 
 ### Acceptance matrix — current
 
