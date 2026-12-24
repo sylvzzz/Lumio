@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { Calendar, CheckSquare, EyeOff, FileText, StickyNote } from 'lucide-react'
+import { Calendar, CheckSquare, EyeOff, FileText, StickyNote, X } from 'lucide-react'
 import { api, type CalendarEvent, type Task, type Note, type Document } from '@/lib/api'
 import { Link } from 'react-router-dom'
 import { useT, useLang } from '@/hooks/useUser'
@@ -19,6 +19,9 @@ export function Dashboard() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [notes, setNotes] = useState<Note[]>([])
   const [documents, setDocuments] = useState<Document[]>([])
+  const [dismissedInsights, setDismissedInsights] = useState<string[]>(() => {
+    try { const saved = JSON.parse(localStorage.getItem('lumio-dashboard-dismissed-insights') || '[]'); return Array.isArray(saved) ? saved : [] } catch { return [] }
+  })
   const [fitnessHidden, setFitnessHidden] = useState(() => localStorage.getItem('lumio-dashboard-fitness-hidden') === 'true')
   const fitnessDay = localDay()
   const fitness = useQuery({ queryKey: ['fitness', 'day', fitnessDay], queryFn: () => api.fitness.day(fitnessDay), enabled: !fitnessHidden, staleTime: 60_000 })
@@ -83,6 +86,17 @@ export function Dashboard() {
       return d.toDateString() === today.toDateString()
     })
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
+  const overdueTaskCount = tasks.filter(task => !task.done && task.due_date && task.due_date < fitnessDay).length
+  const nextWorkout = events.filter(event => (event.training_session_id || event.workout_session_id) && new Date(event.start_time).getTime() >= Date.now()).sort((a, b) => a.start_time.localeCompare(b.start_time))[0]
+  const insights = [
+    overdueTaskCount > 0 && { id: `overdue-${fitnessDay}`, text: lang === 'pt' ? `${overdueTaskCount} ${overdueTaskCount === 1 ? 'tarefa está' : 'tarefas estão'} atrasadas.` : `${overdueTaskCount} ${overdueTaskCount === 1 ? 'task is' : 'tasks are'} overdue.`, href: '/tasks' },
+    nextWorkout && { id: `workout-${nextWorkout.id}`, text: `${lang === 'pt' ? 'Próximo treino' : 'Next workout'} · ${nextWorkout.title} · ${formatTime(nextWorkout.start_time)}`, href: '/calendar' },
+  ].filter((item): item is { id: string; text: string; href: string } => !!item && !dismissedInsights.includes(item.id)).slice(0, 2)
+  const dismissInsight = (id: string) => {
+    const updated = [...dismissedInsights, id]
+    localStorage.setItem('lumio-dashboard-dismissed-insights', JSON.stringify(updated))
+    setDismissedInsights(updated)
+  }
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -201,6 +215,16 @@ export function Dashboard() {
         </div>
       </motion.section>}
       {fitnessHidden && <button onClick={showFitness} className="mt-3 min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{lang === 'pt' ? 'Mostrar resumo Fitness' : 'Show Fitness summary'}</button>}
+
+      {insights.length > 0 && <section aria-label={lang === 'pt' ? 'Para ti' : 'For you'} className="mt-4 rounded-2xl border border-border/50 bg-card px-4 py-3">
+        <h2 className="text-sm font-medium">{lang === 'pt' ? 'Para ti' : 'For you'}</h2>
+        <ul className="mt-2 divide-y divide-border/50">
+          {insights.map(insight => <li key={insight.id} className="flex min-h-11 items-center gap-3 py-2 text-sm">
+            <Link className="min-w-0 flex-1 text-foreground hover:text-accent" to={insight.href}>{insight.text}</Link>
+            <button type="button" className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={lang === 'pt' ? 'Dispensar sugestão' : 'Dismiss insight'} onClick={() => dismissInsight(insight.id)}><X className="size-4" /></button>
+          </li>)}
+        </ul>
+      </section>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
         <motion.div

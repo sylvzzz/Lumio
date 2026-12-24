@@ -31,6 +31,78 @@ LIVE_ENABLED = os.getenv('LUMIO_LIVE_AI_TEST') == '1' and bool(LIVE_KEY) and boo
 
 @unittest.skipUnless(LIVE_ENABLED, 'Set LUMIO_LIVE_AI_TEST=1 with a configured development LLM key and disposable PostgreSQL test DB')
 class LiveFitnessAgentTests(unittest.TestCase):
+    def test_minimal_authenticated_provider_request(self):
+        provider_env = {
+            'LLM_API_KEY': LIVE_KEY,
+            'LLM_BASE_URL': os.getenv('LLM_BASE_URL') or LOCAL.get('LLM_BASE_URL') or 'https://api.groq.com/openai/v1',
+            'LLM_MODEL': os.getenv('LLM_MODEL') or LOCAL.get('LLM_MODEL') or 'qwen/qwen3.8-27b',
+            'DATABASE_URL': os.environ['LUMIO_TEST_DATABASE_URL'],
+        }
+        model = Model(provider_env['LLM_MODEL'], api_key=LIVE_KEY, base_url=provider_env['LLM_BASE_URL'])
+        with patch.dict(os.environ, provider_env):
+            with DB() as db:
+                uid = db.login(f'lumio-live-smoke-{uuid4()}@test.invalid', None)
+            with DB(uid) as db:
+                chat_id = db.create_chat('Synthetic provider smoke test')['chat_id']
+            adapter_turn = ProviderAdapter.turn
+            measured = {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'latency_ms': 0}
+
+            def observed_turn(adapter, messages):
+                started = time.perf_counter()
+                try:
+                    result = adapter_turn(adapter, messages)
+                except AuthenticationError as exc:
+                    raise unittest.SkipTest('Configured development Groq provider returned HTTP 401 for a synthetic authenticated request.') from exc
+                measured['calls'] += 1
+                measured['latency_ms'] += round((time.perf_counter() - started) * 1000)
+                usage = adapter.last_usage or {}
+                measured['input_tokens'] += usage.get('prompt_tokens') or 0
+                measured['output_tokens'] += usage.get('completion_tokens') or 0
+                return result
+
+            with patch.object(ProviderAdapter, 'turn', observed_turn):
+                result = next(value for event, value in run_agent(uid, chat_id, 'Olá.', 'Europe/Lisbon', 'pt', model, [], False) if event == 'reply')
+            self.assertTrue(result[0].text or result[0].actions or result[1])
+            self.assertLessEqual(measured['calls'], 2)
+            print('LIVE_AI_SMOKE=' + __import__('json').dumps({'model': provider_env['LLM_MODEL'], **measured}))
+
+    def test_live_nutrition_question_reads_authoritative_account_data(self):
+        provider_env = {
+            'LLM_API_KEY': LIVE_KEY,
+            'LLM_BASE_URL': os.getenv('LLM_BASE_URL') or LOCAL.get('LLM_BASE_URL') or 'https://api.groq.com/openai/v1',
+            'LLM_MODEL': os.getenv('LLM_MODEL') or LOCAL.get('LLM_MODEL') or 'qwen/qwen3.8-27b',
+            'DATABASE_URL': os.environ['LUMIO_TEST_DATABASE_URL'],
+        }
+        model = Model(provider_env['LLM_MODEL'], api_key=LIVE_KEY, base_url=provider_env['LLM_BASE_URL'])
+        with patch.dict(os.environ, provider_env):
+            with DB() as db:
+                uid = db.login(f'lumio-live-nutrition-{uuid4()}@test.invalid', None)
+            with DB(uid) as db:
+                chat_id = db.create_chat('Synthetic nutrition retrieval')['chat_id']
+            original = ProviderAdapter.turn
+            measured = {'calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'latency_ms': 0, 'tools': []}
+
+            def observed_turn(adapter, messages):
+                started = time.perf_counter()
+                try:
+                    result = original(adapter, messages)
+                except AuthenticationError as exc:
+                    raise unittest.SkipTest('Configured development Groq provider returned HTTP 401 for a synthetic nutrition request.') from exc
+                measured['calls'] += 1
+                measured['latency_ms'] += round((time.perf_counter() - started) * 1000)
+                measured['tools'].extend(call['name'] for call in result[0])
+                usage = adapter.last_usage or {}
+                measured['input_tokens'] += usage.get('prompt_tokens') or 0
+                measured['output_tokens'] += usage.get('completion_tokens') or 0
+                return result
+
+            with patch.object(ProviderAdapter, 'turn', observed_turn):
+                reply = next(value for event, value in run_agent(uid, chat_id, 'Quanto me falta de proteína hoje?', 'Europe/Lisbon', 'pt', model, [], False) if event == 'reply')
+            self.assertTrue(reply[0].text or reply[1])
+            self.assertIn('get_daily_nutrition', measured['tools'])
+            self.assertLessEqual(measured['calls'], 3)
+            print('LIVE_AI_NUTRITION=' + __import__('json').dumps({'model': provider_env['LLM_MODEL'], **measured}))
+
     def test_portuguese_fitness_and_productivity_turns(self):
         provider_env = {
             'LLM_API_KEY': LIVE_KEY,

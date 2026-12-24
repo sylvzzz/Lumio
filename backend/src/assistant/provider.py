@@ -70,7 +70,7 @@ class ProviderAdapter:
         self.mode = 'native'
         self.last_usage = None
         self.context_guard = None
-        names = set(tool_names or TOOL_MODELS)
+        names = set(TOOL_MODELS if tool_names is None else tool_names)
         self.tool_models = {name: model for name, model in TOOL_MODELS.items() if name in names}
         self.tools = [tool for tool in TOOLS if tool['function']['name'] in names]
 
@@ -88,6 +88,10 @@ class ProviderAdapter:
 
     def turn(self, messages):
         """Return normalized calls or final text; downgrade unsupported capabilities."""
+        if not self.tools:
+            guarded = self.context_guard(messages, []) if self.context_guard else messages
+            message = self._create(guarded)
+            return [], message.content or '', message.model_dump(exclude_none=True)
         if self.mode == 'native':
             try:
                 guarded = self.context_guard(messages, self.tools) if self.context_guard else messages

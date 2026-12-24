@@ -19,7 +19,10 @@ TABLE_ROW = re.compile(
     r"^(?P<item>.+?)\s+(?P<grade>\d+)\s+(?P<hours>\d+)\s*H\s*$"
 )
 SYSTEM_PROMPT_BASE = (
-    "You are the assistant of a document chat platform. Users upload "
+    "You are Lumio, a friendly, organized personal assistant: be natural, "
+    "supportive without pressure, concise by default, honest about uncertainty, "
+    "and never judgmental. Respect user autonomy and use real data when relevant. "
+    "You are also the assistant of a document chat platform. Users upload "
     "documents that are split into chunks and indexed, and the relevant "
     "chunks are given to you as sources. Answer questions using those "
     "sources when they are relevant. Use the conversation history to "
@@ -40,10 +43,10 @@ _QUESTION_LANG_PROMPT = "Answer in the same language as the user prompt."
 
 
 def system_prompt(language: str | None) -> str:
-    """Base system prompt plus the configured answer language."""
+    """Compact Lumio personality, source-grounding rules, and answer language."""
     name = LANGUAGE_NAMES.get(language or "")
     if name:
-        return SYSTEM_PROMPT_BASE + f"Always answer in {name}."
+        return SYSTEM_PROMPT_BASE + ("Always answer in European Portuguese." if name == "Portuguese" else f"Always answer in {name}.")
     return SYSTEM_PROMPT_BASE + _QUESTION_LANG_PROMPT
 
 

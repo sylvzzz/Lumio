@@ -18,7 +18,7 @@ from src.db import DB
 from src.assistant import plans
 from src.assistant.config import configure
 from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_tokens, search_original_messages
-from agent import persist_reply, run_agent
+from agent import persist_reply, run_agent, _tool_selection
 from src.assistant.provider import ProviderAdapter, TOOLS
 from src.assistant.schema import ActionInput, AgentReply, Decision, Period, ReadInput, StructuredMessage
 from src.assistant.tools import availability, productivity, search_workspace
@@ -35,6 +35,28 @@ def decision(plan, approved=None):
 
 
 class ContractTests(unittest.TestCase):
+    def test_agent_selects_only_relevant_tools_and_keeps_cross_domain_tools(self):
+        self.assertEqual(_tool_selection('Hello'), set())
+        self.assertEqual(_tool_selection('Obrigado', 'Cria um treino de peito'), set())
+        self.assertIn('submit_response', _tool_selection('Create a task to review the plan'))
+        self.assertIn('submit_response', _tool_selection('Comi dois ovos e uma banana ao pequeno-almoço'))
+        nutrition = _tool_selection('Quanto me falta de proteína hoje?')
+        self.assertIn('get_daily_nutrition', nutrition)
+        self.assertNotIn('search_food', nutrition)
+        self.assertNotIn('search_workspace', nutrition)
+        self.assertIn('get_fitness_profile', _tool_selection('Qual é o meu peso atual?'))
+        create_workout = _tool_selection('Cria um treino de peito e tríceps')
+        self.assertIn('search_exercises', create_workout)
+        self.assertNotIn('search_food', create_workout)
+        cross_domain = _tool_selection('Cria um plano de treino e agenda no calendário para a próxima semana')
+        self.assertTrue({'search_exercises', 'get_training_plans', 'find_workout_slots', 'availability', 'search_workspace'} <= cross_domain)
+
+    def test_lumio_personality_is_compact_and_portuguese_is_european(self):
+        from src.qwen import system_prompt
+        self.assertIn('supportive without pressure', system_prompt('en'))
+        self.assertIn('European Portuguese', system_prompt('pt'))
+        self.assertLess(len(system_prompt('pt')), 1400)
+
     def test_context_budget_and_safe_compaction(self):
         for capacity in (4096, 8192, 16384, 32768):
             with patch.dict(os.environ, {'LUMIO_CONTEXT_LIMIT': str(capacity), 'LUMIO_CONTEXT_OUTPUT_RESERVE': '512', 'LUMIO_CONTEXT_SAFETY_MARGIN': '256'}):
@@ -172,6 +194,12 @@ class ContractTests(unittest.TestCase):
         fitness = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'search_food', 'get_daily_nutrition', 'get_fitness_profile', 'search_exercises', 'get_workout_templates', 'find_workout_slots', 'submit_response'})
         self.assertEqual({tool['function']['name'] for tool in fitness.tools}, {'search_food', 'get_daily_nutrition', 'get_fitness_profile', 'search_exercises', 'get_workout_templates', 'find_workout_slots', 'submit_response'})
         self.assertNotIn('search_food', contextual.tool_models)
+        self.assertEqual(ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, set()).tools, [])
+        plain = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, set())
+        with patch.object(plain, '_create', return_value=SimpleNamespace(content='Hello', model_dump=lambda **kw: {'content': 'Hello'})) as create:
+            calls, text, _ = plain.turn([{'role': 'user', 'content': 'Hello'}])
+        self.assertEqual((calls, text), ([], 'Hello'))
+        self.assertNotIn('tools', create.call_args.kwargs)
         plans = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'get_meal_plans', 'get_meal_plan', 'generate_shopping_list', 'submit_response'})
         self.assertEqual({tool['function']['name'] for tool in plans.tools}, {'get_meal_plans', 'get_meal_plan', 'generate_shopping_list', 'submit_response'})
         training = ProviderAdapter(SimpleNamespace(model_name='test'), time.monotonic() + 10, {'get_training_plans', 'get_training_plan', 'search_exercises', 'submit_response'})
@@ -324,7 +352,7 @@ class WorkspaceTests(unittest.TestCase):
         def turn(call):
             return [call], '', {'tool_calls': [{'id': call['id'], 'type': 'function', 'function': {'name': call['name'], 'arguments': call['arguments']}}]}
         with patch.object(ProviderAdapter, 'turn', side_effect=[turn(read), turn(submit)]):
-            final = list(run_agent(self.user, self.chat, 'Show my notes', 'Europe/Lisbon', 'en', None, [], False))[-1][1]
+            final = list(run_agent(self.user, self.chat, 'Review my notes and create a task', 'Europe/Lisbon', 'en', None, [], False))[-1][1]
         reply, components, sources, zone = final
         response = persist_reply(self.user, self.chat, 'Show my notes', reply, components, sources, zone, 'en')
         self.assertIsNone(response['ai_response']['structured'])
@@ -348,11 +376,11 @@ class WorkspaceTests(unittest.TestCase):
         final = {'id': 'final', 'name': 'submit_response', 'arguments': '{"text":"Ready."}'}
         assistant = {'tool_calls': [{'id': 'final', 'type': 'function', 'function': {'name': 'submit_response', 'arguments': final['arguments']}}]}
         with patch.object(ProviderAdapter, 'turn', return_value=([final], '', assistant)):
-            list(run_agent(self.user, self.chat, 'Continue', 'Europe/Lisbon', 'en', None, [], False))
+            list(run_agent(self.user, self.chat, 'Create a brief continuation', 'Europe/Lisbon', 'en', None, [], False))
         with DB(self.user) as db:
             chat = db.get_chat(self.chat)
             self.assertEqual(len(chat['messages']), 12)
-            self.assertEqual(chat['context_summary']['through_index'], 5)
+            self.assertEqual(chat['context_summary']['through_index'], 3)
             self.assertEqual(chat['messages'][0]['content'], 'User request 0')
 
 
