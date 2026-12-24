@@ -62,8 +62,13 @@ export function TopHeader() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
-    localStorage.setItem('theme', dark ? 'dark' : 'light')
   }, [dark])
+
+  useEffect(() => {
+    const syncTheme = () => setDark(document.documentElement.classList.contains('dark'))
+    window.addEventListener('lumio-theme-change', syncTheme)
+    return () => window.removeEventListener('lumio-theme-change', syncTheme)
+  }, [])
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -177,7 +182,11 @@ export function TopHeader() {
           <Settings className="w-4 h-4" />
         </button>
         <button
-          onClick={() => setDark(!dark)}
+          onClick={() => {
+            const next = !dark
+            localStorage.setItem('theme', next ? 'dark' : 'light')
+            setDark(next)
+          }}
           className="h-11 w-11 lg:h-9 lg:w-9 shrink-0 rounded-xl bg-card border border-border/50 flex items-center justify-center hover:bg-accent/5 transition-colors"
           title={dark ? t.lightTheme : t.darkTheme}
           aria-label={dark ? t.lightTheme : t.darkTheme}

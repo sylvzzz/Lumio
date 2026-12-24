@@ -87,6 +87,7 @@ export function Settings() {
       document.documentElement.classList.toggle('dark', theme === 'dark')
       localStorage.setItem('theme', theme)
     }
+    window.dispatchEvent(new Event('lumio-theme-change'))
   }, [theme])
 
   const saveProfile = async () => {

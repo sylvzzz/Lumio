@@ -184,8 +184,8 @@ export function Dashboard() {
       </div>
 
       {!fitnessHidden && <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mt-4 rounded-2xl border border-border/50 bg-card px-4 py-3">
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
+        <div className="grid min-w-0 grid-cols-2 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:gap-3">
+          <div className="col-span-2 min-w-0 sm:col-span-1">
             <Link to="/fitness" className="text-sm font-medium hover:text-accent">{lang === 'pt' ? 'Fitness hoje' : 'Fitness today'}</Link>
             {fitness.isLoading ? <p className="mt-1 text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : fitness.isError ? <p role="status" className="mt-1 text-xs text-muted-foreground">{lang === 'pt' ? 'Resumo indisponível.' : 'Summary unavailable.'}</p> : fitness.data && <p className="mt-1 text-xs tabular-nums text-muted-foreground">
               {fitness.data.totals.calories.toLocaleString(locale)} kcal {lang === 'pt' ? 'registadas' : 'logged'}
@@ -195,9 +195,9 @@ export function Dashboard() {
             {todayEvents.find(event => event.training_session_id) && ` · ${lang === 'pt' ? 'Treino' : 'Workout'}: ${todayEvents.find(event => event.training_session_id)?.title}`}
             </p>}
           </div>
-          <Link to="/fitness?tab=nutrition" className="min-h-10 rounded-lg border border-border px-3 py-2 text-xs font-medium hover:bg-muted">{lang === 'pt' ? 'Registar alimentação' : 'Log food'}</Link>
-          <Link to="/fitness" className="min-h-10 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-foreground hover:opacity-90">{lang === 'pt' ? 'Abrir Fitness' : 'Open Fitness'}</Link>
-          <button aria-label={lang === 'pt' ? 'Ocultar resumo Fitness' : 'Hide Fitness summary'} onClick={hideFitness} className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><EyeOff className="size-4" /></button>
+          <Link to="/fitness?tab=nutrition" className="flex min-h-10 items-center justify-center whitespace-nowrap rounded-lg border border-border px-2 py-2 text-xs font-medium hover:bg-muted sm:px-3">{lang === 'pt' ? 'Registar alimentação' : 'Log food'}</Link>
+          <Link to="/fitness" className="flex min-h-10 items-center justify-center whitespace-nowrap rounded-lg bg-accent px-2 py-2 text-xs font-medium text-accent-foreground hover:opacity-90 sm:px-3">{lang === 'pt' ? 'Abrir Fitness' : 'Open Fitness'}</Link>
+          <button aria-label={lang === 'pt' ? 'Ocultar resumo Fitness' : 'Hide Fitness summary'} onClick={hideFitness} className="col-span-2 grid size-10 justify-self-end place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground sm:col-span-1"><EyeOff className="size-4" /></button>
         </div>
       </motion.section>}
       {fitnessHidden && <button onClick={showFitness} className="mt-3 min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{lang === 'pt' ? 'Mostrar resumo Fitness' : 'Show Fitness summary'}</button>}

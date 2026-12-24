@@ -55,7 +55,7 @@ function syncLang(user: UserProfile) {
   if (lang === lastSynced) return
   lastSynced = lang
   localStorage.setItem('language', lang)
-  if (typeof document !== 'undefined') document.documentElement.lang = lang
+  if (typeof document !== 'undefined') document.documentElement.lang = lang === 'pt' ? 'pt-PT' : 'en'
 }
 syncLang(useUserStore.getState().user)
 useUserStore.subscribe((state) => syncLang(state.user))

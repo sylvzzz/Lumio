@@ -126,12 +126,16 @@
   }
   html {
     @apply font-sans;
+    min-height: 100%;
+    background: var(--canvas);
+    color: var(--foreground);
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     overflow-x: hidden;
   }
   body {
     @apply bg-canvas text-foreground font-sans antialiased;
+    min-height: 100vh;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
