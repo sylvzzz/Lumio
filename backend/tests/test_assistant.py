@@ -17,11 +17,11 @@ from pydantic import ValidationError
 from src.db import DB
 from src.assistant import plans
 from src.assistant.config import configure
-from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_tokens, search_original_messages
+from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_budget, request_tokens, search_original_messages
 from agent import persist_reply, run_agent, _tool_selection
 from src.assistant.provider import ProviderAdapter, TOOLS
-from src.assistant.schema import ActionInput, AgentReply, Decision, Period, ReadInput, StructuredMessage
-from src.assistant.tools import availability, productivity, search_workspace
+from src.assistant.schema import ActionInput, AgentReply, ComparisonInput, Decision, Period, ReadInput, StructuredMessage
+from src.assistant.tools import availability, compare_periods, productivity, search_workspace
 
 ZONE = ZoneInfo('Europe/Lisbon')
 
@@ -51,6 +51,7 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn('search_food', create_workout)
         cross_domain = _tool_selection('Cria um plano de treino e agenda no calendário para a próxima semana')
         self.assertTrue({'search_exercises', 'get_training_plans', 'find_workout_slots', 'availability', 'search_workspace'} <= cross_domain)
+        self.assertIn('compare_periods', _tool_selection('Compara esta semana com a anterior'))
 
     def test_lumio_personality_is_compact_and_portuguese_is_european(self):
         from src.qwen import system_prompt
@@ -70,6 +71,30 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(fitted[-1]['content'], 'Current question: summarize my plan.')
                 self.assertEqual(sum(m.get('role') == 'system' for m in fitted), 1)
         self.assertGreater(estimate_tokens('á' * 3000), 900)
+
+    def test_request_budget_scales_with_intent_and_clamps_to_deployment(self):
+        greeting, short = request_budget('Olá')
+        personal, _ = request_budget('Quanto peso atualmente?', 1)
+        workflow, plan = request_budget('Cria e agenda um plano de treino', 5)
+        document, doc_output = request_budget('Importa este PDF', 0, 9000)
+        self.assertLess(greeting, personal)
+        self.assertLess(personal, workflow)
+        self.assertLess(workflow, document)
+        self.assertLess(short, plan)
+        self.assertGreater(doc_output, plan)
+        with patch.dict(os.environ, {'LUMIO_CONTEXT_LIMIT': '8192'}):
+            self.assertEqual(budget_for(None, document, doc_output)[0], 8192)
+
+    def test_matched_comparison_keeps_unlogged_food_unknown(self):
+        class EmptyDB:
+            def fetch_all(self, *_): return []
+        args = ComparisonInput(current_start='2026-12-14', current_end='2026-12-20', previous_start='2026-12-07', previous_end='2026-12-13', domain='nutrition')
+        result = compare_periods(EmptyDB(), args, ZONE)
+        self.assertIsNone(result['current']['average_calories'])
+        self.assertIsNone(result['previous']['average_protein_g'])
+        self.assertNotIn('average_calories', result['changes'])
+        with self.assertRaises(ValidationError):
+            ComparisonInput(current_start='2026-12-21', current_end='2026-12-20', previous_start='2026-12-01', previous_end='2026-12-07')
 
     def test_summary_is_incremental_and_explicitly_untrusted(self):
         prior_messages = [{'role': 'user', 'content': 'I prefer English.'}, {'role': 'assistant', 'content': 'I will use English.'}]
@@ -171,6 +196,10 @@ class ContractTests(unittest.TestCase):
             draft('meal', 'create', food_name='invented', quantity_g=150, meal_type='lunch', calories=99)
         with self.assertRaises(ValidationError):
             draft('nutrition_goals', 'create', calories=2100)
+        proposed = AgentReply(actions=[draft('note', content='First version')], revise_plan_id=uuid4(), plan_revision=1)
+        self.assertEqual(proposed.plan_revision, 1)
+        with self.assertRaises(ValidationError):
+            AgentReply(actions=[draft('note', content='Invalid revision')], revise_plan_id=uuid4())
 
     def test_native_and_json_provider(self):
         self.assertIn('title', TOOLS[-1]['function']['parameters']['properties']['components']['items']['properties'])
@@ -343,6 +372,18 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.confirm(expired)['status'], 'expired')
         with DB(self.user) as db:
             self.assertEqual([t['title'] for t in db.list_tasks()], ['Two'])
+
+    def test_assistant_correction_revises_same_pending_approval(self):
+        plan = self.prepare(draft('note', content='First version'))
+        response = AgentReply(text='Updated the preview.', actions=[draft('note', content='Corrected version')],
+                              revise_plan_id=plan['id'], plan_revision=plan['revision'])
+        saved = persist_reply(self.user, self.chat, 'Replace the note text', response, [], [], ZONE, 'en')
+        with DB(self.user) as db:
+            revised = plans.get_plan(db, plan['id'])
+            self.assertEqual(revised['revision'], plan['revision'] + 1)
+            self.assertEqual(revised['actions'][0]['after']['content'], 'Corrected version')
+            self.assertEqual(db.list_notes(), [])
+        self.assertEqual(saved['ai_response']['structured']['components'][0]['plan_id'], plan['id'])
 
     def test_orchestrator_retrieved_instruction_cannot_execute(self):
         with DB(self.user) as db:

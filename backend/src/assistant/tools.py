@@ -153,6 +153,34 @@ def productivity(db, args: Period, zone, lang: str):
     return Metrics(completed=totals['completed'], pending=totals['pending'], unknown_completion_date=totals['unknown'], completed_in_period=sum(counts.values()), start=start, end=end, daily=daily)
 
 
+def compare_periods(db, args, zone):
+    """Deterministic matched-period stats; unlogged nutrition days remain unknown."""
+    result = {'current': {}, 'previous': {}, 'changes': {}, 'ranges': {
+        'current': [args.current_start.isoformat(), args.current_end.isoformat()],
+        'previous': [args.previous_start.isoformat(), args.previous_end.isoformat()]}}
+    for label, start, end in (('current', args.current_start, args.current_end), ('previous', args.previous_start, args.previous_end)):
+        if args.domain in ('all', 'nutrition'):
+            rows = db.fetch_all("SELECT (eaten_at AT TIME ZONE %s)::date AS day,SUM(calories) AS calories,SUM(protein_g) AS protein_g,SUM(carbs_g) AS carbs_g,SUM(fat_g) AS fat_g FROM meal_entries WHERE (eaten_at AT TIME ZONE %s)::date BETWEEN %s AND %s GROUP BY 1 ORDER BY 1", [zone.key, zone.key, start, end])
+            days = len(rows)
+            result[label]['nutrition_logged_days'] = days
+            for key in ('calories', 'protein_g', 'carbs_g', 'fat_g'):
+                result[label]['average_' + key] = round(sum(float(row[key] or 0) for row in rows) / days, 1) if days else None
+        if args.domain in ('all', 'workouts'):
+            row = db.fetch_one("SELECT COUNT(DISTINCT s.id)::int AS sessions,COUNT(ws.id)::int AS sets,COALESCE(SUM(ws.weight_kg*ws.reps) FILTER (WHERE e.category='strength' AND ws.weight_kg>0),0) AS strength_volume FROM workout_sessions s LEFT JOIN workout_exercises we ON we.session_id=s.id LEFT JOIN exercises e ON e.id=we.exercise_id LEFT JOIN workout_sets ws ON ws.workout_exercise_id=we.id WHERE s.ended_at IS NOT NULL AND (s.started_at AT TIME ZONE %s)::date BETWEEN %s AND %s", [zone.key, start, end])
+            result[label].update({'workouts': row['sessions'], 'completed_sets': row['sets'], 'strength_volume_kg_reps': round(float(row['strength_volume']), 1)})
+            weights = db.weight_entries(start, end)
+            result[label]['weight_entries'] = len(weights)
+            result[label]['weight_change_kg'] = round(float(weights[0]['weight_kg']) - float(weights[-1]['weight_kg']), 1) if len(weights) >= 2 else None
+        if args.domain in ('all', 'productivity'):
+            row = db.fetch_one("SELECT COUNT(*)::int AS completed_tasks FROM tasks WHERE done=TRUE AND (completed_at AT TIME ZONE %s)::date BETWEEN %s AND %s", [zone.key, start, end])
+            result[label]['completed_tasks'] = row['completed_tasks']
+    for key, current in result['current'].items():
+        previous = result['previous'].get(key)
+        if current is not None and previous is not None:
+            result['changes'][key] = {'absolute': round(current - previous, 1), 'percent': round((current - previous) / abs(previous) * 100, 1) if previous and key != 'weight_change_kg' else None}
+    return result
+
+
 def prepare_fields(db, action: ActionInput, before: dict | None, zone):
     if action.operation == 'delete':
         return None

@@ -60,11 +60,34 @@ def diagnostics(messages: list[dict], tools: list[dict], estimate: int) -> dict:
     }
 
 
-def budget_for(model: Any = None) -> tuple[int, int, int]:
-    limit = context_limit(model)
-    reserve = _env_int("LUMIO_CONTEXT_OUTPUT_RESERVE", min(1200, limit // 5), 256, limit // 2)
+def budget_for(model: Any = None, target: int | None = None, output: int | None = None) -> tuple[int, int, int]:
+    # The configured limit is a hard deployment ceiling, not the model's advertised window.
+    hard_limit = context_limit(model)
+    limit = min(hard_limit, max(1024, target or hard_limit))
+    reserve = min(limit // 2, max(256, output if output is not None else _env_int("LUMIO_CONTEXT_OUTPUT_RESERVE", min(1200, limit // 5), 256, limit // 2)))
     margin = _env_int("LUMIO_CONTEXT_SAFETY_MARGIN", max(256, limit // 12), 128, limit // 3)
     return limit, reserve, margin
+
+
+def request_budget(query: str, tool_count: int = 0, document_chars: int = 0) -> tuple[int, int]:
+    """Choose a small per-turn target; callers still clamp it to configured/provider limits."""
+    text = query.casefold()
+    complex_terms = ("compare", "compara", "document", "pdf", "cross-domain", "próxima semana", "next week", "programa", "plan for")
+    workflow_terms = ("create", "cria", "agenda", "schedule", "plan", "plano", "replace", "substitui", "log", "regista", "comi")
+    personal_terms = ("my ", "meu", "minha", "quanto", "when was", "qual foi", "hoje", "today")
+    if document_chars or any(term in text for term in complex_terms):
+        target, output = 32768 if document_chars else 16384, 1800
+    elif tool_count >= 4 or any(term in text for term in workflow_terms):
+        target, output = 8192, 1200
+    elif tool_count:
+        target, output = 4096, 700
+    elif any(term in text for term in personal_terms):
+        target, output = 4096, 500
+    elif len(text.split()) <= 3:
+        target, output = 1024, 160
+    else:
+        target, output = 2048, 320
+    return target, output
 
 
 def compact_summary(messages: list[dict], previous: dict | None = None) -> dict:
@@ -167,9 +190,9 @@ def search_original_messages(messages: list[dict], query: str, limit: int = 5) -
     return result
 
 
-def fit_messages(messages: list[dict], tools: list[dict], model: Any = None, *, output_reserve: int | None = None, extra_margin: int = 0) -> tuple[list[dict], dict]:
+def fit_messages(messages: list[dict], tools: list[dict], model: Any = None, *, output_reserve: int | None = None, context_target: int | None = None, extra_margin: int = 0) -> tuple[list[dict], dict]:
     """Drop oldest complete context units until mandatory content fits, else fail closed."""
-    limit, reserve, margin = budget_for(model)
+    limit, reserve, margin = budget_for(model, context_target, output_reserve)
     if output_reserve is not None:
         reserve = min(limit // 2, max(256, output_reserve))
     margin = min(limit // 2, margin + max(0, extra_margin))

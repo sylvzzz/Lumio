@@ -5,9 +5,9 @@ import time
 from openai import BadRequestError, UnprocessableEntityError
 
 from .context import budget_for
-from .schema import AgentReply, ConversationSearchInput, ExerciseSearchInput, FoodSearchInput, HistoryInput, MealPlansInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput, WorkoutSlotSearchInput
+from .schema import AgentPlanInput, AgentReply, ComparisonInput, ConversationSearchInput, ExerciseSearchInput, FoodSearchInput, HistoryInput, MealPlansInput, NutritionDayInput, NutritionHistoryInput, Period, ReadInput, WorkoutHistoryInput, WorkoutSlotSearchInput
 
-TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'find_workout_slots': WorkoutSlotSearchInput, 'conversation_history': HistoryInput, 'search_conversation': ConversationSearchInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'get_fitness_recipes': HistoryInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'get_training_plans': HistoryInput, 'get_training_plan': MealPlansInput, 'submit_response': AgentReply}
+TOOL_MODELS = {'search_workspace': ReadInput, 'productivity': Period, 'availability': Period, 'find_workout_slots': WorkoutSlotSearchInput, 'compare_periods': ComparisonInput, 'get_agent_plan': AgentPlanInput, 'conversation_history': HistoryInput, 'search_conversation': ConversationSearchInput, 'search_food': FoodSearchInput, 'get_daily_nutrition': NutritionDayInput, 'get_nutrition_history': NutritionHistoryInput, 'get_fitness_profile': HistoryInput, 'get_meal_plans': HistoryInput, 'get_meal_plan': MealPlansInput, 'get_fitness_recipes': HistoryInput, 'generate_shopping_list': MealPlansInput, 'search_exercises': ExerciseSearchInput, 'get_workout_history': WorkoutHistoryInput, 'get_workout_templates': HistoryInput, 'get_training_plans': HistoryInput, 'get_training_plan': MealPlansInput, 'submit_response': AgentReply}
 
 
 class ContextOverflowError(ValueError):
@@ -26,6 +26,8 @@ DESCRIPTIONS = {
     'search_conversation': 'Search original messages in this authenticated conversation for a specific older reference, correction, preference, plan or unfinished request. Returns brief excerpts with message indexes; verify referenced resources against current database state.',
     'availability': 'Calculate free time windows and overlapping events for an explicit period (up to 31 days).',
     'find_workout_slots': 'Deterministically find calendar-free workout slots for explicit dates, duration, preferred weekdays, and local time windows. Use this before proposing workout scheduling; never infer free times from general availability summaries.',
+    'compare_periods': 'Calculate matched-period nutrition, weight, workout, and completed-task statistics from authenticated persisted records. Missing food logs are unknown, not zero.',
+    'get_agent_plan': 'Read one pending or previously completed approval plan from the current authenticated conversation. Use it to resolve corrections; current database status is authoritative.',
     'productivity': 'Calculate real task totals, last completion dates and daily completions for an explicit period.',
     'search_food': 'Search real Open Food Facts results. Only return products with verified energy and macro fields; never invent foods.',
     'get_daily_nutrition': 'Read exact logged meal snapshots and deterministic daily totals for a date in the authenticated user account.',
@@ -64,12 +66,14 @@ TOOLS = [{'type': 'function', 'function': {'name': name, 'description': DESCRIPT
 
 
 class ProviderAdapter:
-    def __init__(self, model, deadline, tool_names=None):
+    def __init__(self, model, deadline, tool_names=None, *, context_target=None, output_tokens=None):
         self.model = model
         self.deadline = deadline
         self.mode = 'native'
         self.last_usage = None
         self.context_guard = None
+        self.context_target = context_target
+        self.output_tokens = output_tokens or min(1200, budget_for(model)[1])
         names = set(TOOL_MODELS if tool_names is None else tool_names)
         self.tool_models = {name: model for name, model in TOOL_MODELS.items() if name in names}
         self.tools = [tool for tool in TOOLS if tool['function']['name'] in names]
@@ -79,7 +83,7 @@ class ProviderAdapter:
         if remaining <= 0:
             raise TimeoutError('Agent deadline exceeded')
         client = self.model.client.with_options(timeout=min(remaining, 25), max_retries=0)
-        options.setdefault('max_tokens', min(1200, budget_for(self.model)[1]))
+        options.setdefault('max_tokens', min(self.output_tokens, budget_for(self.model, self.context_target, self.output_tokens)[1]))
         response = client.chat.completions.create(model=self.model.model_name, messages=messages, temperature=0, **options)
         usage = getattr(response, 'usage', None)
         if usage is not None:

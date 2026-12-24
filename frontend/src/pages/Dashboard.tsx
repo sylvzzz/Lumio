@@ -8,6 +8,7 @@ import { useT, useLang } from '@/hooks/useUser'
 import { localeOf, weekdayShorts } from '@/i18n'
 
 const localDay = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
+const localDayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
 export function Dashboard() {
   const t = useT()
@@ -87,11 +88,17 @@ export function Dashboard() {
     })
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
   const overdueTaskCount = tasks.filter(task => !task.done && task.due_date && task.due_date < fitnessDay).length
+  const soon = new Date(); soon.setDate(soon.getDate() + 2)
+  const upcomingDeadline = tasks.filter(task => !task.done && task.due_date && task.due_date >= fitnessDay && task.due_date <= localDayKey(soon)).sort((a, b) => a.due_date!.localeCompare(b.due_date!))[0]
   const nextWorkout = events.filter(event => (event.training_session_id || event.workout_session_id) && new Date(event.start_time).getTime() >= Date.now()).sort((a, b) => a.start_time.localeCompare(b.start_time))[0]
+  const futureEvents = events.filter(event => new Date(event.end_time).getTime() > Date.now()).sort((a, b) => a.start_time.localeCompare(b.start_time))
+  const calendarConflict = futureEvents.find((event, index) => futureEvents.slice(index + 1).some(other => new Date(event.start_time) < new Date(other.end_time) && new Date(other.start_time) < new Date(event.end_time)))
   const insights = [
+    calendarConflict && { id: `conflict-${calendarConflict.id}`, text: lang === 'pt' ? `Conflito no calendário · ${calendarConflict.title}` : `Calendar conflict · ${calendarConflict.title}`, href: '/calendar' },
     overdueTaskCount > 0 && { id: `overdue-${fitnessDay}`, text: lang === 'pt' ? `${overdueTaskCount} ${overdueTaskCount === 1 ? 'tarefa está' : 'tarefas estão'} atrasadas.` : `${overdueTaskCount} ${overdueTaskCount === 1 ? 'task is' : 'tasks are'} overdue.`, href: '/tasks' },
+    upcomingDeadline && { id: `deadline-${upcomingDeadline.id}`, text: lang === 'pt' ? `Prazo próximo · ${upcomingDeadline.title}` : `Upcoming deadline · ${upcomingDeadline.title}`, href: '/tasks' },
     nextWorkout && { id: `workout-${nextWorkout.id}`, text: `${lang === 'pt' ? 'Próximo treino' : 'Next workout'} · ${nextWorkout.title} · ${formatTime(nextWorkout.start_time)}`, href: '/calendar' },
-  ].filter((item): item is { id: string; text: string; href: string } => !!item && !dismissedInsights.includes(item.id)).slice(0, 2)
+  ].filter((item): item is { id: string; text: string; href: string } => !!item && !dismissedInsights.includes(item.id)).slice(0, 3)
   const dismissInsight = (id: string) => {
     const updated = [...dismissedInsights, id]
     localStorage.setItem('lumio-dashboard-dismissed-insights', JSON.stringify(updated))

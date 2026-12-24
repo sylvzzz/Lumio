@@ -246,6 +246,27 @@ class NutritionHistoryInput(Contract):
         return self
 
 
+class ComparisonInput(Contract):
+    current_start: Date
+    current_end: Date
+    previous_start: Date
+    previous_end: Date
+    domain: Literal['all', 'nutrition', 'workouts', 'productivity'] = 'all'
+
+    @model_validator(mode='after')
+    def ranges_valid(self):
+        if self.current_end < self.current_start or self.previous_end < self.previous_start:
+            raise ValueError('Comparison date ranges are invalid')
+        if (self.current_end - self.current_start).days > 365 or (self.previous_end - self.previous_start).days > 365:
+            raise ValueError('Comparison ranges are limited to one year')
+        if (self.current_end - self.current_start).days != (self.previous_end - self.previous_start).days:
+            raise ValueError('Matched comparison ranges must cover the same number of days')
+        return self
+
+
+class AgentPlanInput(Contract):
+    plan_id: UUID | None = None
+
 class ExerciseSearchInput(Contract):
     query: Annotated[str, Field(max_length=80)] = ''
 
@@ -302,6 +323,8 @@ class VisualRequest(Contract):
 class AgentReply(Contract):
     text: Annotated[str, Field(max_length=20000)] = ''
     actions: list[ActionInput] = Field(default_factory=list, max_length=10)
+    revise_plan_id: UUID | None = None
+    plan_revision: int | None = Field(default=None, ge=1)
     components: list[VisualRequest] = Field(default_factory=list, max_length=12)
     source_ids: list[int] = Field(default_factory=list, max_length=10)
 
@@ -317,6 +340,12 @@ class AgentReply(Contract):
             except ValueError:
                 validated.append(VisualRequest(type='text', text='Componente indisponível / Component unavailable.'))
         return validated
+
+    @model_validator(mode='after')
+    def valid_plan_revision(self):
+        if (self.revise_plan_id is None) != (self.plan_revision is None) or (self.revise_plan_id and not self.actions):
+            raise ValueError('A plan revision requires its ID, revision number and replacement actions')
+        return self
 
 
 class DataPoint(Contract):
