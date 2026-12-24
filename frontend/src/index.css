@@ -319,4 +319,16 @@ button:not(:disabled):active, a[href]:active, [role='tab']:active, [role='checkb
   button:not(:disabled):active, a[href]:active, [role='tab']:active, [role='checkbox']:active {
     transform: none;
   }
+  .dashboard-water-wave {
+    animation: none;
+  }
+}
+
+@keyframes dashboard-water-wave-motion {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+.dashboard-water-wave {
+  animation: dashboard-water-wave-motion 3s linear infinite;
 }
