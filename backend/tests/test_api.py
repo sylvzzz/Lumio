@@ -78,6 +78,7 @@ class ApiTests(unittest.TestCase):
         })
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json()['protein_g'], 140)
+        self.assertEqual(self.client.get('/api/fitness/goals/history/').json()[0]['source'], 'manual')
         self.assertEqual(self.client.put('/api/fitness/goals/', json={
             'calories': 100, 'protein_g': 140, 'carbs_g': 240, 'fat_g': 70,
         }).status_code, 422)
@@ -95,6 +96,38 @@ class ApiTests(unittest.TestCase):
             'food_name': 'Unknown', 'meal_type': 'lunch', 'quantity_g': 100,
             'nutrients_per_100g': {'calories': -1, 'protein_g': 1, 'carbs_g': 1, 'fat_g': 1},
         }).status_code, 422)
+
+        today = datetime.now(ZoneInfo('Europe/Lisbon')).date().isoformat()
+        profile = self.client.patch('/api/fitness/profile/', json={
+            'age': 31, 'height_cm': 174, 'weight_kg': 76, 'energy_equation': 'male',
+            'goal_type': 'lose_weight', 'onboarding_step': 3,
+        })
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertEqual(profile.json()['onboarding_step'], 3)
+        self.assertEqual(profile.json()['energy_equation'], 'male')
+        saved = self.client.post('/api/fitness/weights/', json={'recorded_on': today, 'weight_kg': 75.5})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        edited = self.client.patch(f"/api/fitness/weights/{saved.json()['id']}/", json={'recorded_on': today, 'weight_kg': 75.2})
+        self.assertEqual(float(edited.json()['weight_kg']), 75.2)
+        self.assertEqual(len(self.client.get('/api/fitness/weights/').json()), 1)
+        progress = self.client.get('/api/fitness/progress/', params={'period': '7'})
+        self.assertEqual(progress.status_code, 200, progress.text)
+        self.assertEqual(float(progress.json()['weights'][0]['weight_kg']), 75.2)
+        water = self.client.post('/api/fitness/water/', json={'amount_ml': 300})
+        self.assertEqual(water.status_code, 200, water.text)
+        self.assertEqual(self.client.put('/api/fitness/water-goal/', json={'target_ml': 1800}).json()['target_ml'], 1800)
+        water_day = self.client.get('/api/fitness/water/', params={'day': today}).json()
+        self.assertEqual(water_day['total_ml'], 300)
+        self.assertEqual(water_day['target_ml'], 1800)
+        self.assertEqual(self.client.get('/api/fitness/progress/', params={'period': 'custom'}).status_code, 422)
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get('/api/fitness/weights/').json(), [])
+            self.assertEqual(foreign.get('/api/fitness/water/', params={'day': today}).json()['entries'], [])
+            self.assertEqual(foreign.delete(f"/api/fitness/weights/{saved.json()['id']}/").status_code, 404)
+        self.assertEqual(self.client.delete(f"/api/fitness/weights/{saved.json()['id']}/").status_code, 204)
+        self.assertEqual(self.client.patch(f"/api/fitness/water/{water.json()['id']}/", json={'amount_ml': 450}).status_code, 200)
+        self.assertEqual(self.client.delete(f"/api/fitness/water/{water.json()['id']}/").status_code, 204)
         workout = self.client.post('/api/fitness/workouts/', json={'title': 'Upper body'})
         self.assertEqual(workout.status_code, 200)
         self.assertIsNotNone(workout.json()['ended_at'])

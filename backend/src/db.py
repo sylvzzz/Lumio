@@ -267,24 +267,34 @@ class DB:
 
     def update_nutrition_goals(self, fields: dict) -> dict:
         goals = {**self.nutrition_goals(), **fields}
-        return self.fetch_one(
-            "INSERT INTO nutrition_goals (user_id, calories, protein_g, carbs_g, fat_g) VALUES (%s,%s,%s,%s,%s) "
-            "ON CONFLICT (user_id) DO UPDATE SET calories=EXCLUDED.calories, protein_g=EXCLUDED.protein_g, "
-            "carbs_g=EXCLUDED.carbs_g, fat_g=EXCLUDED.fat_g, updated_at=NOW() "
-            "RETURNING user_id AS id, calories, protein_g, carbs_g, fat_g",
-            [self.user_id, goals["calories"], goals["protein_g"], goals["carbs_g"], goals["fat_g"]],
-        )
+        if any(goals.get(key) is None for key in ("calories", "protein_g", "carbs_g", "fat_g")):
+            raise ValueError("Set all nutrition targets before saving")
+        source = fields.get("source", "manual")
+        with self.conn.transaction():
+            saved = self.fetch_one(
+                "INSERT INTO nutrition_goals (user_id, calories, protein_g, carbs_g, fat_g, source) VALUES (%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (user_id) DO UPDATE SET calories=EXCLUDED.calories, protein_g=EXCLUDED.protein_g, "
+                "carbs_g=EXCLUDED.carbs_g, fat_g=EXCLUDED.fat_g, source=EXCLUDED.source, updated_at=NOW() "
+                "RETURNING user_id AS id, calories, protein_g, carbs_g, fat_g, source",
+                [self.user_id, goals["calories"], goals["protein_g"], goals["carbs_g"], goals["fat_g"], source],
+            )
+            self.execute("INSERT INTO nutrition_goal_history(user_id,calories,protein_g,carbs_g,fat_g,source) VALUES(%s,%s,%s,%s,%s,%s)",
+                         [self.user_id, saved["calories"], saved["protein_g"], saved["carbs_g"], saved["fat_g"], source])
+        return saved
 
     def fitness_profile(self) -> dict:
         profile = self.fetch_one(
             "SELECT user_id AS id,height_cm,weight_kg,objectives,activity_level,dietary_restrictions,allergies,"
             "dietary_preferences,training_experience,available_equipment,preferred_training_days,"
-            "preferred_workout_minutes,measurement_system FROM fitness_profiles WHERE user_id=%s", [self.user_id])
+            "preferred_workout_minutes,measurement_system,energy_equation,goal_type,target_weight_kg,target_date,"
+            "weekly_rate_kg,onboarding_step,onboarding_completed,onboarding_skipped FROM fitness_profiles WHERE user_id=%s", [self.user_id])
         if profile is None:
             profile = {"id": self.user_id, "height_cm": None, "weight_kg": None, "objectives": [],
                        "activity_level": None, "dietary_restrictions": [], "allergies": [],
                        "dietary_preferences": [], "training_experience": None, "available_equipment": [],
-                       "preferred_training_days": [], "preferred_workout_minutes": None, "measurement_system": "metric"}
+                       "preferred_training_days": [], "preferred_workout_minutes": None, "measurement_system": "metric",
+                       "energy_equation": None, "goal_type": None, "target_weight_kg": None, "target_date": None,
+                       "weekly_rate_kg": None, "onboarding_step": 0, "onboarding_completed": False, "onboarding_skipped": False}
         user = self.get_user()
         profile["age"] = user.get("age") if user else None
         return profile
@@ -294,18 +304,74 @@ class DB:
             self.execute("UPDATE users SET age=%s WHERE id=%s", [fields.pop("age"), self.user_id])
         allowed = {"height_cm", "weight_kg", "objectives", "activity_level", "dietary_restrictions", "allergies",
                    "dietary_preferences", "training_experience", "available_equipment", "preferred_training_days",
-                   "preferred_workout_minutes", "measurement_system"}
+                   "preferred_workout_minutes", "measurement_system", "energy_equation", "goal_type", "target_weight_kg",
+                   "target_date", "weekly_rate_kg", "onboarding_step", "onboarding_completed", "onboarding_skipped"}
         current = self.fetch_one("SELECT user_id AS id,height_cm,weight_kg,objectives,activity_level,dietary_restrictions,allergies,"
-            "dietary_preferences,training_experience,available_equipment,preferred_training_days,preferred_workout_minutes,measurement_system "
+            "dietary_preferences,training_experience,available_equipment,preferred_training_days,preferred_workout_minutes,measurement_system,"
+            "energy_equation,goal_type,target_weight_kg,target_date,weekly_rate_kg,onboarding_step,onboarding_completed,onboarding_skipped "
             "FROM fitness_profiles WHERE user_id=%s", [self.user_id])
         defaults = {"height_cm": None,"weight_kg": None,"objectives": [],"activity_level": None,"dietary_restrictions": [],
             "allergies": [],"dietary_preferences": [],"training_experience": None,"available_equipment": [],
-            "preferred_training_days": [],"preferred_workout_minutes": None,"measurement_system": "metric"}
+            "preferred_training_days": [],"preferred_workout_minutes": None,"measurement_system": "metric", "energy_equation": None,
+            "goal_type": None,"target_weight_kg": None,"target_date": None,"weekly_rate_kg": None,"onboarding_step": 0,
+            "onboarding_completed": False,"onboarding_skipped": False}
         values = {**defaults, **(current or {}), **{key: value for key, value in fields.items() if key in allowed}}
-        return self.fetch_one("INSERT INTO fitness_profiles(user_id,height_cm,weight_kg,objectives,activity_level,dietary_restrictions,allergies,dietary_preferences,training_experience,available_equipment,preferred_training_days,preferred_workout_minutes,measurement_system) "
-            "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(user_id) DO UPDATE SET height_cm=EXCLUDED.height_cm,weight_kg=EXCLUDED.weight_kg,objectives=EXCLUDED.objectives,activity_level=EXCLUDED.activity_level,dietary_restrictions=EXCLUDED.dietary_restrictions,allergies=EXCLUDED.allergies,dietary_preferences=EXCLUDED.dietary_preferences,training_experience=EXCLUDED.training_experience,available_equipment=EXCLUDED.available_equipment,preferred_training_days=EXCLUDED.preferred_training_days,preferred_workout_minutes=EXCLUDED.preferred_workout_minutes,measurement_system=EXCLUDED.measurement_system,updated_at=NOW() "
-            "RETURNING user_id AS id,height_cm,weight_kg,objectives,activity_level,dietary_restrictions,allergies,dietary_preferences,training_experience,available_equipment,preferred_training_days,preferred_workout_minutes,measurement_system",
-            [self.user_id,values["height_cm"],values["weight_kg"],values["objectives"],values["activity_level"],values["dietary_restrictions"],values["allergies"],values["dietary_preferences"],values["training_experience"],values["available_equipment"],values["preferred_training_days"],values["preferred_workout_minutes"],values["measurement_system"]])
+        cols = ("height_cm,weight_kg,objectives,activity_level,dietary_restrictions,allergies,dietary_preferences,training_experience,"
+                "available_equipment,preferred_training_days,preferred_workout_minutes,measurement_system,energy_equation,goal_type,"
+                "target_weight_kg,target_date,weekly_rate_kg,onboarding_step,onboarding_completed,onboarding_skipped")
+        keys = tuple(cols.split(","))
+        args = [values[key] for key in keys]
+        return self.fetch_one(f"INSERT INTO fitness_profiles(user_id,{cols}) VALUES(%s," + ",".join(["%s"] * len(keys)) + ") "
+            "ON CONFLICT(user_id) DO UPDATE SET " + ",".join(f"{key}=EXCLUDED.{key}" for key in keys) + ",updated_at=NOW() "
+            f"RETURNING user_id AS id,{cols}", [self.user_id, *args])
+
+    def weight_entries(self, start: date | None = None, end: date | None = None) -> list[dict]:
+        return self.fetch_all("SELECT id,recorded_on,weight_kg,created_at,updated_at FROM fitness_weight_entries WHERE (%s::date IS NULL OR recorded_on >= %s) AND (%s::date IS NULL OR recorded_on <= %s) ORDER BY recorded_on DESC,id", [start,start,end,end])
+
+    def save_weight_entry(self, recorded_on: date, weight_kg: float, entry_id: str | None = None) -> dict:
+        with self.conn.transaction():
+            if entry_id:
+                saved = self.fetch_one("UPDATE fitness_weight_entries SET recorded_on=%s,weight_kg=%s,updated_at=NOW() WHERE id=%s RETURNING id,recorded_on,weight_kg,created_at,updated_at", [recorded_on,weight_kg,entry_id])
+            else:
+                saved = self.fetch_one("INSERT INTO fitness_weight_entries(user_id,recorded_on,weight_kg) VALUES(%s,%s,%s) ON CONFLICT(user_id,recorded_on) DO UPDATE SET weight_kg=EXCLUDED.weight_kg,updated_at=NOW() RETURNING id,recorded_on,weight_kg,created_at,updated_at", [self.user_id,recorded_on,weight_kg])
+            if saved is None:
+                return None
+            self.execute("INSERT INTO fitness_profiles(user_id,weight_kg) VALUES(%s,%s) ON CONFLICT(user_id) DO UPDATE SET weight_kg=%s,updated_at=NOW()", [self.user_id,weight_kg,weight_kg])
+        return saved
+
+    def delete_weight_entry(self, entry_id: str) -> bool:
+        with self.conn.transaction():
+            result = self.conn.execute("DELETE FROM fitness_weight_entries WHERE id=%s", [entry_id])
+            latest = self.fetch_one("SELECT weight_kg FROM fitness_weight_entries WHERE user_id=%s ORDER BY recorded_on DESC,id DESC LIMIT 1", [self.user_id])
+            self.execute("INSERT INTO fitness_profiles(user_id,weight_kg) VALUES(%s,%s) ON CONFLICT(user_id) DO UPDATE SET weight_kg=%s,updated_at=NOW()", [self.user_id,latest["weight_kg"] if latest else None,latest["weight_kg"] if latest else None])
+        return result.rowcount > 0
+
+    def water_goal(self) -> dict:
+        return self.fetch_one("SELECT target_ml FROM fitness_water_goals WHERE user_id=%s", [self.user_id]) or {"target_ml": None}
+
+    def update_water_goal(self, target_ml: int) -> dict:
+        return self.fetch_one("INSERT INTO fitness_water_goals(user_id,target_ml) VALUES(%s,%s) ON CONFLICT(user_id) DO UPDATE SET target_ml=EXCLUDED.target_ml,updated_at=NOW() RETURNING target_ml", [self.user_id,target_ml])
+
+    def water_entries(self, start: datetime, end: datetime) -> list[dict]:
+        return self.fetch_all("SELECT id,logged_at,amount_ml FROM fitness_water_entries WHERE logged_at >= %s AND logged_at < %s ORDER BY logged_at,id", [start,end])
+
+    def add_water_entry(self, amount_ml: int, logged_at: datetime) -> dict:
+        return self.fetch_one("INSERT INTO fitness_water_entries(user_id,amount_ml,logged_at) VALUES(%s,%s,%s) RETURNING id,logged_at,amount_ml", [self.user_id,amount_ml,logged_at])
+
+    def update_water_entry(self, entry_id: str, amount_ml: int, logged_at: datetime | None = None) -> dict | None:
+        return self.fetch_one("UPDATE fitness_water_entries SET amount_ml=%s,logged_at=COALESCE(%s,logged_at) WHERE id=%s RETURNING id,logged_at,amount_ml", [amount_ml,logged_at,entry_id])
+
+    def delete_water_entry(self, entry_id: str) -> bool:
+        return self.conn.execute("DELETE FROM fitness_water_entries WHERE id=%s", [entry_id]).rowcount > 0
+
+    def nutrition_goal_history(self, limit: int = 50) -> list[dict]:
+        return self.fetch_all("SELECT id,calories,protein_g,carbs_g,fat_g,source,created_at FROM nutrition_goal_history ORDER BY created_at DESC,id DESC LIMIT %s", [min(max(limit,1),100)])
+
+    def fitness_progress(self, start: date | None, end: date, tz_name: str) -> dict:
+        weights = self.weight_entries(start, end)
+        nutrition = self.fetch_all("SELECT (eaten_at AT TIME ZONE %s)::date AS date,ROUND(SUM(calories),2) AS calories,ROUND(SUM(protein_g),2) AS protein_g,ROUND(SUM(carbs_g),2) AS carbs_g,ROUND(SUM(fat_g),2) AS fat_g FROM meal_entries WHERE (%s::date IS NULL OR (eaten_at AT TIME ZONE %s)::date >= %s) AND (eaten_at AT TIME ZONE %s)::date <= %s GROUP BY 1 ORDER BY 1", [tz_name,start,tz_name,start,tz_name,end])
+        workouts = self.fetch_all("SELECT (s.started_at AT TIME ZONE %s)::date AS date,COUNT(DISTINCT s.id) AS count,COALESCE(SUM(ws.weight_kg*ws.reps),0) AS volume_kg_reps FROM workout_sessions s LEFT JOIN workout_exercises we ON we.session_id=s.id LEFT JOIN workout_sets ws ON ws.workout_exercise_id=we.id WHERE s.ended_at IS NOT NULL AND (%s::date IS NULL OR (s.started_at AT TIME ZONE %s)::date >= %s) AND (s.started_at AT TIME ZONE %s)::date <= %s GROUP BY 1 ORDER BY 1", [tz_name,start,tz_name,start,tz_name,end])
+        return {"weights": weights, "nutrition": nutrition, "workouts": workouts}
 
     def list_meals(self, start: datetime, end: datetime) -> list[dict]:
         return self.fetch_all(

@@ -77,6 +77,7 @@ class NutritionGoalInput(BaseModel):
     protein_g: float = Field(ge=0, le=1000)
     carbs_g: float = Field(ge=0, le=2000)
     fat_g: float = Field(ge=0, le=1000)
+    source: str = Field(default="manual", pattern=r"^(manual|calculated)$")
 
 
 class NutritionTargetPreviewInput(BaseModel):
@@ -87,6 +88,20 @@ class NutritionTargetPreviewInput(BaseModel):
     activity_level: str = Field(pattern=r"^(sedentary|light|moderate|active|very_active)$")
     goal: str = Field(pattern=r"^(lose_weight|gain_weight|maintain|recomposition|general_fitness|track_only)$")
     pregnant_or_breastfeeding: bool = False
+    target_weight_kg: float | None = Field(default=None, ge=20, le=500)
+    target_date: date | None = None
+    duration_weeks: int | None = Field(default=None, ge=1, le=260)
+    weekly_rate_kg: float | None = Field(default=None, ge=-2, le=2)
+
+    @model_validator(mode="after")
+    def timeline_values(self):
+        if self.target_date and self.duration_weeks:
+            raise ValueError("Choose a target date or a duration")
+        if self.target_weight_kg is not None and self.goal not in {"lose_weight", "gain_weight"}:
+            raise ValueError("Target weight is supported for weight change goals")
+        if self.target_weight_kg is not None and (self.goal == "lose_weight") != (self.target_weight_kg < self.weight_kg):
+            raise ValueError("Target weight does not match the selected goal")
+        return self
 
 
 class FitnessProfileInput(BaseModel):
@@ -103,6 +118,14 @@ class FitnessProfileInput(BaseModel):
     preferred_training_days: list[int] = Field(default_factory=list, max_length=7)
     preferred_workout_minutes: int | None = Field(default=None, ge=10, le=240)
     measurement_system: str = Field(default="metric", pattern=r"^(metric|imperial)$")
+    energy_equation: str | None = Field(default=None, pattern=r"^(male|female)$")
+    goal_type: str | None = Field(default=None, pattern=r"^(lose_weight|gain_weight|maintain|build_muscle|recomposition|general_fitness|track_only)$")
+    target_weight_kg: float | None = Field(default=None, ge=20, le=500)
+    target_date: date | None = None
+    weekly_rate_kg: float | None = Field(default=None, ge=-2, le=2)
+    onboarding_step: int | None = Field(default=None, ge=0, le=7)
+    onboarding_completed: bool | None = None
+    onboarding_skipped: bool | None = None
 
     @model_validator(mode="after")
     def profile_values(self):
@@ -112,6 +135,20 @@ class FitnessProfileInput(BaseModel):
         if any(not value.strip() or len(value) > 100 for value in values):
             raise ValueError("Profile values must contain 1 to 100 characters")
         return self
+
+
+class WeightEntryInput(BaseModel):
+    recorded_on: date
+    weight_kg: float = Field(ge=20, le=500)
+
+
+class WaterEntryInput(BaseModel):
+    amount_ml: int = Field(ge=1, le=5000)
+    logged_at: datetime | None = None
+
+
+class WaterGoalInput(BaseModel):
+    target_ml: int = Field(ge=250, le=10000)
 
 
 class MealInput(BaseModel):
@@ -1503,6 +1540,116 @@ def get_fitness_profile(request: Request) -> dict:
 def update_fitness_profile(request: Request, body: FitnessProfileInput) -> dict:
     with DB(_uid(request)) as db:
         return {**db.update_fitness_profile(body.model_dump(exclude_unset=True)), "age": db.get_user().get("age")}
+
+
+@app.get("/fitness/goals/history/")
+def get_fitness_goal_history(request: Request, limit: int = 50) -> list[dict]:
+    with DB(_uid(request)) as db:
+        return db.nutrition_goal_history(limit)
+
+
+@app.get("/fitness/progress/")
+def get_fitness_progress(request: Request, period: str = "30") -> dict:
+    if period not in {"7", "30", "90", "365", "all"}:
+        raise HTTPException(422, "Choose 7, 30, 90, 365 or all")
+    zone = _fitness_zone()
+    today = datetime.now(zone).date()
+    start = today - timedelta(days=int(period) - 1) if period != "all" else None
+    with DB(_uid(request)) as db:
+        return db.fitness_progress(start, today, zone.key)
+
+
+@app.get("/fitness/weights/")
+def get_fitness_weights(request: Request, start: date | None = None, end: date | None = None) -> list[dict]:
+    if start and end and end < start:
+        raise HTTPException(422, "End date must be on or after start date")
+    with DB(_uid(request)) as db:
+        return db.weight_entries(start, end)
+
+
+@app.post("/fitness/weights/")
+def create_fitness_weight(request: Request, body: WeightEntryInput) -> dict:
+    with DB(_uid(request)) as db:
+        return db.save_weight_entry(body.recorded_on, body.weight_kg)
+
+
+@app.patch("/fitness/weights/{entry_id}/")
+def update_fitness_weight(entry_id: str, request: Request, body: WeightEntryInput) -> dict:
+    try:
+        UUID(entry_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Weight entry not found") from exc
+    with DB(_uid(request)) as db:
+        entry = db.save_weight_entry(body.recorded_on, body.weight_kg, entry_id)
+    if entry is None:
+        raise HTTPException(404, "Weight entry not found")
+    return entry
+
+
+@app.delete("/fitness/weights/{entry_id}/", status_code=204)
+def delete_fitness_weight(entry_id: str, request: Request) -> None:
+    try:
+        UUID(entry_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Weight entry not found") from exc
+    with DB(_uid(request)) as db:
+        if not db.delete_weight_entry(entry_id):
+            raise HTTPException(404, "Weight entry not found")
+
+
+@app.get("/fitness/water/")
+def get_fitness_water(request: Request, day: date | None = None) -> dict:
+    zone = _fitness_zone()
+    current_day = day or datetime.now(zone).date()
+    start = datetime.combine(current_day, time_of_day.min, tzinfo=zone).astimezone(timezone.utc)
+    end = datetime.combine(current_day + timedelta(days=1), time_of_day.min, tzinfo=zone).astimezone(timezone.utc)
+    with DB(_uid(request)) as db:
+        entries = db.water_entries(start, end)
+        goal = db.water_goal()
+    return {"date": current_day.isoformat(), "entries": entries, "total_ml": sum(entry["amount_ml"] for entry in entries), **goal}
+
+
+@app.post("/fitness/water/")
+def create_fitness_water(request: Request, body: WaterEntryInput) -> dict:
+    zone = _fitness_zone()
+    logged_at = body.logged_at or datetime.now(zone)
+    if logged_at.tzinfo is None:
+        logged_at = logged_at.replace(tzinfo=zone)
+    with DB(_uid(request)) as db:
+        return db.add_water_entry(body.amount_ml, logged_at.astimezone(timezone.utc))
+
+
+@app.patch("/fitness/water/{entry_id}/")
+def update_fitness_water(entry_id: str, request: Request, body: WaterEntryInput) -> dict:
+    try:
+        UUID(entry_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Water entry not found") from exc
+    logged_at = body.logged_at
+    if logged_at and logged_at.tzinfo is None:
+        logged_at = logged_at.replace(tzinfo=_fitness_zone())
+    with DB(_uid(request)) as db:
+        entry = db.update_water_entry(entry_id, body.amount_ml, logged_at.astimezone(timezone.utc) if logged_at else None)
+    if entry is None:
+        raise HTTPException(404, "Water entry not found")
+    return entry
+
+
+@app.delete("/fitness/water/{entry_id}/", status_code=204)
+def delete_fitness_water(entry_id: str, request: Request) -> None:
+    try:
+        UUID(entry_id)
+    except ValueError as exc:
+        raise HTTPException(404, "Water entry not found") from exc
+    with DB(_uid(request)) as db:
+        if not db.delete_water_entry(entry_id):
+            raise HTTPException(404, "Water entry not found")
+
+
+@app.put("/fitness/water-goal/")
+def update_fitness_water_goal(request: Request, body: WaterGoalInput) -> dict:
+    with DB(_uid(request)) as db:
+        return db.update_water_goal(body.target_ml)
 
 
 @app.post("/fitness/meals/")

@@ -14,7 +14,9 @@ _search_lock = threading.Lock()
 
 
 def suggest_nutrition_targets(age: int, height_cm: float, weight_kg: float, equation: str,
-                              activity_level: str, goal: str, pregnant_or_breastfeeding: bool = False) -> dict:
+                              activity_level: str, goal: str, pregnant_or_breastfeeding: bool = False,
+                              target_weight_kg: float | None = None, target_date: date | None = None,
+                              duration_weeks: int | None = None, weekly_rate_kg: float | None = None) -> dict:
     """Return a conservative, editable estimate; never persists or overrides user targets."""
     if not 19 <= age <= 78 or pregnant_or_breastfeeding:
         raise ValueError("This adult estimate is unavailable for this age range or during pregnancy/breastfeeding")
@@ -25,6 +27,28 @@ def suggest_nutrition_targets(age: int, height_cm: float, weight_kg: float, equa
                    "general_fitness": 0, "track_only": 0}
     if activity_level not in factors or goal not in adjustments:
         raise ValueError("Activity level or goal is not supported")
+    estimated_weeks = None
+    direction = -1 if goal == "lose_weight" else 1 if goal == "gain_weight" else 0
+    if target_weight_kg is not None:
+        delta = target_weight_kg - weight_kg
+        if not direction or delta * direction <= 0:
+            raise ValueError("Target weight must match the selected weight-change goal")
+        if target_date:
+            duration_weeks = math.ceil((target_date - date.today()).days / 7)
+            if duration_weeks < 1:
+                raise ValueError("Target date must be in the future")
+        if weekly_rate_kg is None:
+            weekly_rate_kg = delta / duration_weeks if duration_weeks else (-0.3 if direction < 0 else 0.2)
+        elif duration_weeks:
+            expected = delta / duration_weeks
+            if abs(expected - weekly_rate_kg) > 0.05:
+                raise ValueError("Target weight, rate and duration do not agree")
+        if direction < 0 and not -0.5 <= weekly_rate_kg <= -0.05 or direction > 0 and not 0.05 <= weekly_rate_kg <= 0.25:
+            raise ValueError("Requested weekly rate is outside the supported conservative range")
+        estimated_weeks = math.ceil(abs(delta / weekly_rate_kg))
+        adjustments[goal] = -round(abs(weekly_rate_kg) * 7700 / 7) if direction < 0 else round(abs(weekly_rate_kg) * 7700 / 7)
+    elif weekly_rate_kg is not None or target_date or duration_weeks:
+        raise ValueError("A target weight is required when you set a weekly rate or timeline")
     resting = 10 * weight_kg + 6.25 * height_cm - 5 * age + (5 if equation == "male" else -161)
     maintenance = round(resting * factors[activity_level])
     calories = maintenance + adjustments[goal]
@@ -39,6 +63,7 @@ def suggest_nutrition_targets(age: int, height_cm: float, weight_kg: float, equa
             "assumptions": {"activity_factor": factors[activity_level], "goal_adjustment_kcal": adjustments[goal],
                             "exercise_included_in_activity": True, "protein_g_per_kg": protein_per_kg,
                             "carbohydrate_energy_fraction": 0.45, "fat_energy_fraction": "remaining 20–45%",
+                            "estimated_weeks": estimated_weeks,
                             "source": "Mifflin-St Jeor; see docs/ROADMAP.md"}}
 
 

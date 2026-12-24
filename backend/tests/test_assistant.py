@@ -127,6 +127,8 @@ class ContractTests(unittest.TestCase):
         summary = Component(type='nutrition_summary', calories_consumed=900, calories_target=2000,
             protein_g=30, protein_target_g=100, carbs_g=90, carbs_target_g=250, fat_g=20, fat_target_g=67)
         self.assertEqual(summary.calories_consumed, 900)
+        no_targets = Component(type='nutrition_summary', calories_consumed=310, protein_g=15, carbs_g=42, fat_g=8)
+        self.assertIsNone(no_targets.calories_target)
         self.assertIn('donut_chart', VisualRequest.model_json_schema()['properties']['type']['enum'])
         with self.assertRaises(ValidationError):
             Component(type='line_chart', title='untrusted no-data chart')

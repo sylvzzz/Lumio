@@ -367,10 +367,9 @@ class Component(VisualRequest):
     @model_validator(mode='after')
     def validate_component_data(self):
         if self.type == 'nutrition_summary':
-            required = (self.calories_consumed, self.calories_target, self.protein_g, self.protein_target_g,
-                        self.carbs_g, self.carbs_target_g, self.fat_g, self.fat_target_g)
+            required = (self.calories_consumed, self.protein_g, self.carbs_g, self.fat_g)
             if any(value is None for value in required):
-                raise ValueError('Nutrition summaries require verified intake and target values')
+                raise ValueError('Nutrition summaries require verified intake values')
         if self.type in ('bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart') and not (self.chart_series or self.metrics):
             raise ValueError('Charts require data from an authenticated backend tool')
         if self.type == 'kpi_card' and not self.kpis:
