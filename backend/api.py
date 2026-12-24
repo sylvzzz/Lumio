@@ -2245,6 +2245,15 @@ def get_active_fitness_workout(request: Request) -> dict | None:
         return db.active_workout()
 
 
+@app.get("/fitness/workouts/{session_id}/")
+def get_fitness_workout(session_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        workout = db.workout_detail(str(session_id))
+        if not workout:
+            raise HTTPException(404, "Workout not found")
+        return workout
+
+
 @app.post("/fitness/workouts/active/")
 def start_fitness_workout(request: Request, body: WorkoutStartInput) -> dict:
     if body.exercise_configs and len(body.exercise_configs) != len(body.exercise_ids):
@@ -2318,6 +2327,13 @@ def log_fitness_workout_set(exercise_id: str, request: Request, body: WorkoutSet
         if result is None:
             raise HTTPException(404, "Active workout exercise not found")
         return result
+
+
+@app.delete("/fitness/workout-exercises/{exercise_id}/sets/{set_number}/", status_code=204)
+def delete_fitness_workout_set(exercise_id: UUID, set_number: int, request: Request) -> None:
+    with DB(_uid(request)) as db:
+        if not db.delete_workout_set(str(exercise_id), set_number):
+            raise HTTPException(404, "Active workout set not found")
 
 
 @app.post("/fitness/workouts/{session_id}/finish/")

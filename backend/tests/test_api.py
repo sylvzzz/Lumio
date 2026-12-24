@@ -134,6 +134,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(self.client.get('/api/fitness/workouts/').json()), 1)
 
         exercise = self.client.get('/api/fitness/exercises/', params={'q': 'bench'}).json()[0]
+        for alias, expected in [('supino reto', 'Barbell Bench Press'), ('supino inclinado', 'Incline Bench Press'), ('rosca martelo', 'Hammer Curl'), ('agachamento', 'Squat'), ('peso morto', 'Deadlift'), ('elevacoes laterais', 'Lateral Raise')]:
+            response = self.client.get('/api/fitness/exercises/', params={'q': alias})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(any(expected.lower() in item['name'].lower() for item in response.json()), alias)
+        spider = self.client.get('/api/fitness/exercises/', params={'q': 'Spider Curl'}).json()[0]
+        alternatives = self.client.get(f"/api/fitness/exercises/{spider['id']}/").json()['alternatives']
+        self.assertNotIn('Alternating Hang Clean', [item['name'] for item in alternatives])
         active = self.client.post('/api/fitness/workouts/active/', json={'title': 'Push day', 'exercise_ids': [exercise['id']]})
         self.assertEqual(active.status_code, 200, active.text)
         session_id = active.json()['id']
@@ -143,13 +150,18 @@ class ApiTests(unittest.TestCase):
             register(foreign)
             self.assertIsNone(foreign.get('/api/fitness/workouts/active/').json())
             self.assertEqual(foreign.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 8, 'weight_kg': 50}).status_code, 404)
+            self.assertEqual(foreign.delete(f'/api/fitness/workout-exercises/{exercise_id}/sets/1/').status_code, 404)
         logged_set = self.client.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 8, 'weight_kg': 50})
         self.assertEqual(logged_set.status_code, 200, logged_set.text)
         retried_set = self.client.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 9, 'weight_kg': 52.5})
         self.assertEqual(retried_set.json()['id'], logged_set.json()['id'])
         self.assertEqual(len(self.client.get('/api/fitness/workouts/active/').json()['exercises'][0]['sets']), 1)
+        self.assertEqual(self.client.delete(f'/api/fitness/workout-exercises/{exercise_id}/sets/1/').status_code, 204)
+        self.assertEqual(self.client.get('/api/fitness/workouts/active/').json()['exercises'][0]['sets'], [])
+        self.assertEqual(self.client.post(f'/api/fitness/workout-exercises/{exercise_id}/sets/', json={'set_number': 1, 'reps': 8, 'weight_kg': 50}).status_code, 200)
         self.assertEqual(self.client.post(f'/api/fitness/workouts/{session_id}/finish/').status_code, 200)
         self.assertIsNone(self.client.get('/api/fitness/workouts/active/').json())
+        self.assertEqual(self.client.get(f'/api/fitness/workouts/{session_id}/').json()['exercises'][0]['sets'][0]['weight_kg'], 50)
 
         favorite = self.client.post('/api/fitness/favorites/', json={
             'name': 'Rice', 'serving_size': 'Per 100 g', 'calories': 130,

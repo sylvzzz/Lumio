@@ -90,7 +90,8 @@ class BrowserTests(unittest.TestCase):
                     while not server.started and time.monotonic() < deadline:
                         time.sleep(0.05)
                     self.assertTrue(server.started)
-                    subprocess.run(['node', ROOT / 'frontend/tests/assistant.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=100)
+                    if os.environ.get('LUMIO_FITNESS_BROWSER_ONLY') != '1':
+                        subprocess.run(['node', ROOT / 'frontend/tests/assistant.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=100)
                     subprocess.run(['node', ROOT / 'frontend/tests/fitness.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=180)
                 finally:
                     server.should_exit = True

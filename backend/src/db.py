@@ -685,7 +685,7 @@ class DB:
         self.execute("DELETE FROM fitness_recipes WHERE id=%s", [recipe_id])
 
     def list_workouts(self) -> list[dict]:
-        return self.fetch_all("SELECT id,title,started_at,ended_at,notes FROM workout_sessions ORDER BY started_at DESC LIMIT 50")
+        return self.fetch_all("SELECT s.id,s.title,s.started_at,s.ended_at,s.notes,ROUND(EXTRACT(EPOCH FROM (COALESCE(s.ended_at,NOW())-s.started_at))/60)::int AS duration_minutes,COUNT(DISTINCT we.id)::int AS exercise_count,COUNT(ws.id)::int AS set_count,COALESCE(SUM(ws.reps),0)::int AS total_reps,COALESCE(SUM(ws.weight_kg*ws.reps) FILTER (WHERE e.category='strength' AND ws.weight_kg>0),0) AS volume_kg_reps FROM workout_sessions s LEFT JOIN workout_exercises we ON we.session_id=s.id LEFT JOIN exercises e ON e.id=we.exercise_id LEFT JOIN workout_sets ws ON ws.workout_exercise_id=we.id GROUP BY s.id ORDER BY s.started_at DESC LIMIT 50")
 
     def workout_history(self, limit: int = 20, exercise_query: str = "") -> list[dict]:
         return self.fetch_all("SELECT s.id,s.title,s.started_at,s.ended_at,COALESCE(jsonb_agg(jsonb_build_object('exercise',COALESCE(CASE WHEN (SELECT language FROM users WHERE id=%s)='pt' THEN e.name_pt END,e.name_en,e.name),'muscle_group',e.muscle_group,'sets',sets.data) ORDER BY we.position) FILTER (WHERE we.id IS NOT NULL),'[]'::jsonb) AS exercises FROM workout_sessions s LEFT JOIN workout_exercises we ON we.session_id=s.id LEFT JOIN exercises e ON e.id=we.exercise_id LEFT JOIN LATERAL (SELECT COALESCE(jsonb_agg(jsonb_build_object('reps',ws.reps,'weight_kg',ws.weight_kg,'set_type',ws.set_type,'rpe',ws.rpe,'rir',ws.rir,'duration_seconds',ws.duration_seconds,'distance_km',ws.distance_km,'completed_at',ws.completed_at) ORDER BY ws.set_number),'[]'::jsonb) AS data FROM workout_sets ws WHERE ws.workout_exercise_id=we.id) sets ON TRUE WHERE s.ended_at IS NOT NULL AND (%s='' OR EXISTS(SELECT 1 FROM workout_exercises x JOIN exercises ex ON ex.id=x.exercise_id WHERE x.session_id=s.id AND (ex.name ILIKE %s OR COALESCE(ex.name_en,'') ILIKE %s OR COALESCE(ex.name_pt,'') ILIKE %s OR array_to_string(ex.aliases,' ') ILIKE %s))) GROUP BY s.id ORDER BY s.started_at DESC LIMIT %s", [self.user_id, exercise_query, f"%{exercise_query}%",f"%{exercise_query}%",f"%{exercise_query}%",f"%{exercise_query}%", min(max(limit,1),30)])
@@ -721,7 +721,16 @@ class DB:
         exercise = next(iter(self.fetch_all("SELECT id,COALESCE(CASE WHEN (SELECT language FROM users WHERE id=%s)='pt' THEN name_pt END,name_en,name) AS name,name AS source_name,source,source_id,muscle_group,secondary_muscles,equipment,category,movement_pattern,aliases,instructions,(user_id IS NOT NULL) AS custom FROM exercises WHERE id=%s", [self.user_id,exercise_id])), None)
         if exercise:
             exercise["history"] = self.exercise_history(exercise_id)
-            exercise["alternatives"] = [item for item in self.list_exercises(muscle=exercise["muscle_group"], category=exercise["category"], limit=8) if item["id"] != exercise_id][:6]
+            candidates = [item for item in self.list_exercises(muscle=exercise["muscle_group"], category=exercise["category"], limit=100) if item["id"] != exercise_id]
+            def alternative_score(item: dict) -> tuple[int, str]:
+                score = 0
+                if exercise.get("movement_pattern") and item.get("movement_pattern") == exercise["movement_pattern"]: score += 4
+                if item.get("muscle_group") == exercise["muscle_group"]: score += 3
+                if item.get("category") == exercise.get("category"): score += 2
+                if item.get("equipment") == exercise.get("equipment"): score += 1
+                if "olympic" in f"{item.get('movement_pattern', '')} {item.get('category', '')}".lower(): score -= 5
+                return (-score, item.get("name", ""))
+            exercise["alternatives"] = sorted(candidates, key=alternative_score)[:6]
         return exercise
 
     def exercise_history(self, exercise_id: str, limit: int = 50) -> list[dict]:
@@ -897,10 +906,23 @@ class DB:
     def workout_detail(self, session_id: str) -> dict | None:
         session = self.fetch_one("SELECT id,title,started_at,ended_at,notes FROM workout_sessions WHERE id=%s", [session_id])
         if session is None: return None
-        session["exercises"] = self.fetch_all("SELECT we.id, e.id AS exercise_id,COALESCE(CASE WHEN (SELECT language FROM users WHERE id=%s)='pt' THEN e.name_pt END,e.name_en,e.name) AS name,e.muscle_group,e.secondary_muscles,e.equipment,e.instructions,we.target_sets,we.rep_min,we.rep_max,we.target_weight_kg,we.rest_seconds,we.superset_group,we.position FROM workout_exercises we JOIN exercises e ON e.id=we.exercise_id WHERE we.session_id=%s ORDER BY we.position", [self.user_id,session_id])
+        session["exercises"] = self.fetch_all("SELECT we.id, e.id AS exercise_id,COALESCE(CASE WHEN (SELECT language FROM users WHERE id=%s)='pt' THEN e.name_pt END,e.name_en,e.name) AS name,e.muscle_group,e.secondary_muscles,e.equipment,e.category,e.instructions,we.target_sets,we.rep_min,we.rep_max,we.target_weight_kg,we.rest_seconds,we.superset_group,we.position,we.notes FROM workout_exercises we JOIN exercises e ON e.id=we.exercise_id WHERE we.session_id=%s ORDER BY we.position", [self.user_id,session_id])
         for exercise in session["exercises"]:
             exercise["sets"] = self.fetch_all("SELECT id,set_number,reps,weight_kg,set_type,rpe,rir,duration_seconds,distance_km,completed_at FROM workout_sets WHERE workout_exercise_id=%s ORDER BY set_number", [exercise["id"]])
-            exercise["previous"] = self.fetch_one("SELECT ws.reps,ws.weight_kg FROM workout_sets ws JOIN workout_exercises we ON we.id=ws.workout_exercise_id JOIN workout_sessions s ON s.id=we.session_id WHERE we.exercise_id=%s AND s.id<>%s ORDER BY ws.completed_at DESC LIMIT 1", [exercise["exercise_id"],session_id])
+            previous_id = self.fetch_one("SELECT s.id FROM workout_sessions s JOIN workout_exercises we ON we.session_id=s.id WHERE we.exercise_id=%s AND s.id<>%s AND s.ended_at IS NOT NULL ORDER BY s.started_at DESC LIMIT 1", [exercise["exercise_id"],session_id])
+            exercise["previous_sets"] = self.fetch_all("SELECT ws.id,ws.set_number,ws.reps,ws.weight_kg,ws.set_type,ws.rpe,ws.rir,ws.duration_seconds,ws.distance_km,ws.completed_at FROM workout_sets ws JOIN workout_exercises we ON we.id=ws.workout_exercise_id WHERE we.session_id=%s AND we.exercise_id=%s ORDER BY ws.set_number", [previous_id["id"],exercise["exercise_id"]]) if previous_id else []
+            exercise["previous"] = exercise["previous_sets"][-1] if exercise["previous_sets"] else None
+            history = self.exercise_history(str(exercise["exercise_id"]), 100)
+            by_workout: dict[str, float] = {}
+            for entry in history:
+                by_workout[entry["workout_id"]] = by_workout.get(entry["workout_id"], 0) + entry["weight_kg"] * entry["reps"]
+            exercise["records"] = {
+                "heaviest_kg": max((entry["weight_kg"] for entry in history), default=None),
+                "best_reps": max((entry["reps"] for entry in history if entry["weight_kg"] == max((row["weight_kg"] for row in history), default=-1)), default=None),
+                "best_set_volume": max((entry["weight_kg"] * entry["reps"] for entry in history), default=None),
+                "best_session_volume": max(by_workout.values(), default=None),
+                "estimated_1rm_kg": max((entry["weight_kg"] * (1 + entry["reps"] / 30) for entry in history if 0 < entry["reps"] <= 12), default=None),
+            }
         return session
 
     def start_active_workout(self, title: str, exercise_ids: list[str], exercise_configs: dict[str, dict] | None = None) -> dict:
@@ -952,6 +974,16 @@ class DB:
     def log_workout_set(self, exercise_id: str, number: int, reps: int, weight: float, set_type: str = "working", rpe: float | None = None, rir: int | None = None, duration_seconds: int | None = None, distance_km: float | None = None) -> dict | None:
         if self.fetch_one("SELECT we.id FROM workout_exercises we JOIN workout_sessions s ON s.id=we.session_id WHERE we.id=%s AND s.ended_at IS NULL", [exercise_id]) is None: return None
         return self.fetch_one("INSERT INTO workout_sets(user_id,workout_exercise_id,set_number,reps,weight_kg,set_type,rpe,rir,duration_seconds,distance_km) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(workout_exercise_id,set_number) DO UPDATE SET reps=EXCLUDED.reps,weight_kg=EXCLUDED.weight_kg,set_type=EXCLUDED.set_type,rpe=EXCLUDED.rpe,rir=EXCLUDED.rir,duration_seconds=EXCLUDED.duration_seconds,distance_km=EXCLUDED.distance_km,completed_at=NOW() RETURNING id,set_number,reps,weight_kg,set_type,rpe,rir,duration_seconds,distance_km,completed_at", [self.user_id,exercise_id,number,reps,weight,set_type,rpe,rir,duration_seconds,distance_km])
+
+    def delete_workout_set(self, exercise_id: str, number: int) -> bool:
+        with self.conn.transaction():
+            active = self.fetch_one("SELECT we.id FROM workout_exercises we JOIN workout_sessions s ON s.id=we.session_id WHERE we.id=%s AND s.ended_at IS NULL FOR UPDATE OF s", [exercise_id])
+            if not active: return False
+            deleted = self.fetch_one("DELETE FROM workout_sets WHERE workout_exercise_id=%s AND set_number=%s RETURNING id", [exercise_id,number])
+            if not deleted: return False
+            self.execute("UPDATE workout_sets SET set_number=set_number+100 WHERE workout_exercise_id=%s AND set_number>%s", [exercise_id,number])
+            self.execute("UPDATE workout_sets SET set_number=set_number-101 WHERE workout_exercise_id=%s AND set_number>=101", [exercise_id])
+            return True
 
     def finish_workout(self, session_id: str) -> dict | None:
         return self.fetch_one("UPDATE workout_sessions SET ended_at=NOW() WHERE id=%s AND ended_at IS NULL RETURNING id,title,started_at,ended_at,notes", [session_id])
