@@ -118,13 +118,13 @@ export interface VisualBlock {
   kpis?: { label: string; value: number; unit: string }[]
   slot_options?: { start_time: string; end_time: string; timezone: string }[]
   calories_consumed?: number
-  calories_target?: number
+  calories_target?: number | null
   protein_g?: number
-  protein_target_g?: number
+  protein_target_g?: number | null
   carbs_g?: number
-  carbs_target_g?: number
+  carbs_target_g?: number | null
   fat_g?: number
-  fat_target_g?: number
+  fat_target_g?: number | null
 }
 export interface PlanBlock { type: 'confirmation' | 'action_result'; plan_id: string }
 export type Block = VisualBlock | PlanBlock
@@ -155,7 +155,11 @@ export function parseBlocks(raw: unknown): (Block | null)[] {
     if (chart && !chartSeries && !metric(v.metrics)) return null
     if (v.type === 'kpi_card' && (!Array.isArray(v.kpis) || v.kpis.length < 1 || v.kpis.length > 6 || !v.kpis.every(item => object(item) && string(item.label) && item.label.length <= 80 && typeof item.value === 'number' && Number.isFinite(item.value) && item.value >= 0 && string(item.unit) && item.unit.length <= 20))) return null
     if (v.type === 'available_slots' && (!Array.isArray(v.slot_options) || v.slot_options.length < 1 || v.slot_options.length > 24 || !v.slot_options.every(slot => object(slot) && dateTime(slot.start_time) && dateTime(slot.end_time) && string(slot.timezone) && slot.timezone.length <= 80 && Date.parse(slot.end_time) > Date.parse(slot.start_time)))) return null
-    if (v.type === 'nutrition_summary' && !['calories_consumed','calories_target','protein_g','protein_target_g','carbs_g','carbs_target_g','fat_g','fat_target_g'].every(key => typeof v[key] === 'number' && Number.isFinite(v[key]) && (v[key] as number) >= 0 && (v[key] as number) <= 100000)) return null
+    if (v.type === 'nutrition_summary') {
+      const amounts = ['calories_consumed','protein_g','carbs_g','fat_g']
+      const targets = ['calories_target','protein_target_g','carbs_target_g','fat_target_g']
+      if (!amounts.every(key => typeof v[key] === 'number' && Number.isFinite(v[key]) && (v[key] as number) >= 0 && (v[key] as number) <= 100000) || !targets.every(key => v[key] == null || typeof v[key] === 'number' && Number.isFinite(v[key]) && (v[key] as number) >= 0 && (v[key] as number) <= 100000)) return null
+    }
     return v as unknown as VisualBlock
   })
 }

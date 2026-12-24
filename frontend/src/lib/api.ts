@@ -173,7 +173,13 @@ export interface FoodResult { id: string; name: string; serving_size: string; ca
 export interface MealEntry { id: string; eaten_at: string; meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'; food_name: string; quantity_g: number; calories: number; protein_g: number; carbs_g: number; fat_g: number; source: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id: string | null }
 export interface NutritionValues { calories: number; protein_g: number; carbs_g: number; fat_g: number }
 export interface NutritionGoals { calories: number | null; protein_g: number | null; carbs_g: number | null; fat_g: number | null }
-export interface FitnessProfile { id: string; age: number | null; height_cm: number | null; weight_kg: number | null; objectives: string[]; activity_level: string | null; dietary_restrictions: string[]; allergies: string[]; dietary_preferences: string[]; training_experience: string | null; available_equipment: string[]; preferred_training_days: number[]; preferred_workout_minutes: number | null; measurement_system: 'metric' | 'imperial' }
+export interface FitnessProfile { id: string; age: number | null; height_cm: number | null; weight_kg: number | null; objectives: string[]; activity_level: string | null; dietary_restrictions: string[]; allergies: string[]; dietary_preferences: string[]; training_experience: string | null; available_equipment: string[]; preferred_training_days: number[]; preferred_workout_minutes: number | null; measurement_system: 'metric' | 'imperial'; energy_equation: 'male' | 'female' | null; goal_type: string | null; target_weight_kg: number | null; target_date: string | null; weekly_rate_kg: number | null; onboarding_step: number; onboarding_completed: boolean; onboarding_skipped: boolean }
+export interface NutritionTargetPreview extends NutritionValues { resting_kcal: number; maintenance_kcal: number; assumptions: Record<string, number | boolean | string | null> }
+export interface WeightEntry { id: string; recorded_on: string; weight_kg: number; created_at: string; updated_at: string }
+export interface WaterEntry { id: string; logged_at: string; amount_ml: number }
+export interface WaterDay { date: string; entries: WaterEntry[]; total_ml: number; target_ml: number | null }
+export interface NutritionGoalHistory extends NutritionValues { id: string; source: 'manual' | 'calculated'; created_at: string }
+export interface FitnessProgress { weights: WeightEntry[]; nutrition: Array<{ date: string; calories: number; protein_g: number; carbs_g: number; fat_g: number }>; workouts: Array<{ date: string; count: number; volume_kg_reps: number }> }
 export interface FitnessDay { date: string; meals: MealEntry[]; totals: NutritionValues; goals: NutritionGoals }
 export interface PlannedFood { id: string; food_id: string; food_name: string; source: string; source_id: string | null; quantity_g: number; calories_per_100g: number; protein_per_100g: number; carbs_per_100g: number; fat_per_100g: number; consumed: boolean }
 export interface PlannedMeal { id: string; planned_date: string; meal_type: MealEntry['meal_type']; title: string; totals: NutritionValues; items: (PlannedFood & NutritionValues)[] }
@@ -354,9 +360,20 @@ export const api = {
     updateFavorite: (id: string, favorite: boolean) => mutate(`/fitness/favorites/${id}/`, 'PATCH', { favorite }),
     createCustomFood: (food: Omit<FoodResult, 'id'>) => mutate<FoodResult>('/fitness/foods/custom/', 'POST', { ...food, source: 'manual', source_id: null }),
     day: (day: string) => fetchJSON<FitnessDay>(`/fitness/day/?day=${encodeURIComponent(day)}`),
-    saveGoals: (goals: NutritionValues) => mutate<NutritionGoals>('/fitness/goals/', 'PUT', goals),
+    saveGoals: (goals: NutritionValues & { source?: 'manual' | 'calculated' }) => mutate<NutritionGoals>('/fitness/goals/', 'PUT', goals),
+    goalPreview: (input: { age: number; height_cm: number; weight_kg: number; equation: 'male' | 'female'; activity_level: string; goal: string; target_weight_kg?: number | null; target_date?: string | null; duration_weeks?: number | null; weekly_rate_kg?: number | null }) => mutate<NutritionTargetPreview>('/fitness/goals/preview/', 'POST', input),
+    goalHistory: () => fetchJSON<NutritionGoalHistory[]>('/fitness/goals/history/'),
+    progress: (period: '7' | '30' | '90' | '365' | 'all') => fetchJSON<FitnessProgress>(`/fitness/progress/?period=${period}`),
+    weightEntries: (start?: string, end?: string) => fetchJSON<WeightEntry[]>(`/fitness/weights/${start || end ? `?${new URLSearchParams({ ...(start ? { start } : {}), ...(end ? { end } : {}) })}` : ''}`),
+    saveWeight: (entry: Pick<WeightEntry, 'recorded_on' | 'weight_kg'>, id?: string) => mutate<WeightEntry>(`/fitness/weights/${id ? `${id}/` : ''}`, id ? 'PATCH' : 'POST', entry),
+    deleteWeight: (id: string) => mutate<void>(`/fitness/weights/${id}/`, 'DELETE'),
+    waterDay: (day: string) => fetchJSON<WaterDay>(`/fitness/water/?day=${encodeURIComponent(day)}`),
+    addWater: (amount_ml: number, logged_at?: string) => mutate<WaterEntry>('/fitness/water/', 'POST', { amount_ml, logged_at }),
+    updateWater: (id: string, amount_ml: number) => mutate<WaterEntry>(`/fitness/water/${id}/`, 'PATCH', { amount_ml }),
+    deleteWater: (id: string) => mutate<void>(`/fitness/water/${id}/`, 'DELETE'),
+    saveWaterGoal: (target_ml: number) => mutate<{ target_ml: number }>('/fitness/water-goal/', 'PUT', { target_ml }),
     profile: () => fetchJSON<FitnessProfile>('/fitness/profile/'),
-    updateProfile: (profile: Partial<Omit<FitnessProfile, 'id' | 'age'>>) => mutate<FitnessProfile>('/fitness/profile/', 'PATCH', profile),
+    updateProfile: (profile: Partial<Omit<FitnessProfile, 'id'>>) => mutate<FitnessProfile>('/fitness/profile/', 'PATCH', profile),
     addMeal: (meal: { food_name: string; quantity_g: number; meal_type: MealEntry['meal_type']; nutrients_per_100g: NutritionValues; source: MealEntry['source']; source_id: string | null; food_id?: string; eaten_at?: string }) => mutate<MealEntry>('/fitness/meals/', 'POST', meal),
     deleteMeal: (id: string) => mutate<void>(`/fitness/meals/${id}/`, 'DELETE'),
     updateMeal: (id: string, body: Partial<Pick<MealEntry, 'meal_type' | 'food_name' | 'quantity_g' | 'eaten_at'>>) => mutate<MealEntry>(`/fitness/meals/${id}/`, 'PATCH', body),

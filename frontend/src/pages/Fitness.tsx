@@ -2,16 +2,184 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Apple, ChevronLeft, ChevronRight, Dumbbell, Heart, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { Activity, Apple, ChevronLeft, ChevronRight, Dumbbell, Heart, Pencil, Plus, Search, Trash2, Droplets, Scale, LineChart } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, type CalendarEvent, type Exercise, type FitnessDay, type FoodResult, type MealEntry, type NutritionValues, type TrainingPlan, type TrainingPlanSession, type TrainingScheduleEntry, type TrainingSchedulePreview, type WorkoutDetail } from '@/lib/api'
+import { api, type CalendarEvent, type Exercise, type FitnessDay, type FitnessProfile, type FoodResult, type MealEntry, type NutritionValues, type TrainingPlan, type TrainingPlanSession, type TrainingScheduleEntry, type TrainingSchedulePreview, type WorkoutDetail } from '@/lib/api'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useLang } from '@/hooks/useUser'
 
 type MealType = MealEntry['meal_type']
 const mealNames: Record<MealType, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' }
+const tx = (pt: boolean, ptText: string, enText: string) => pt ? ptText : enText
 const emptyFoods: FoodResult[] = []
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const localInput = (iso: string) => { const date = new Date(iso); return `${dateKey(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` }
+
+function FitnessOnboarding({ profile, onDone, initialStep = 0 }: { profile: FitnessProfile; onDone: () => void; initialStep?: number }) {
+  const pt = useLang() === 'pt'
+  const client = useQueryClient()
+  const [step, setStep] = useState(initialStep || profile.onboarding_step || 0)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.fitness.goalPreview>> | null>(null)
+  const [values, setValues] = useState({
+    age: profile.age?.toString() ?? '', height: profile.height_cm?.toString() ?? '', weight: profile.weight_kg?.toString() ?? '', equation: profile.energy_equation ?? 'female' as 'male' | 'female',
+    goal: profile.goal_type ?? '', targetWeight: profile.target_weight_kg?.toString() ?? '', timeline: 'rate', duration: '', rate: '', targetDate: profile.target_date ?? '', activity: profile.activity_level ?? 'moderate', frequency: String(profile.preferred_training_days.length || 3), dietary: profile.dietary_preferences.join(', '), allergies: profile.allergies.join(', '),
+  })
+  const weightGoal = ['lose_weight', 'gain_weight', 'build_muscle'].includes(values.goal)
+  const update = (key: keyof typeof values, value: string) => { setValues(current => ({ ...current, [key]: value })); setPreview(null); setError('') }
+  const persist = async (onboarding_step: number) => {
+    await api.fitness.updateProfile({
+      age: values.age ? Number(values.age) : profile.age, height_cm: values.height ? Number(values.height) : null,
+      weight_kg: values.weight ? Number(values.weight.replace(',', '.')) : null, energy_equation: values.equation,
+      goal_type: values.goal || null, target_weight_kg: weightGoal && values.targetWeight ? Number(values.targetWeight.replace(',', '.')) : null,
+      target_date: weightGoal ? values.targetDate || null : null, weekly_rate_kg: weightGoal && values.rate ? Number(values.rate.replace(',', '.')) * (values.goal === 'lose_weight' ? -1 : 1) : null,
+      activity_level: values.activity, preferred_training_days: Array.from({ length: Number(values.frequency) }, (_, index) => index),
+      dietary_preferences: values.dietary.split(',').map(value => value.trim()).filter(Boolean), allergies: values.allergies.split(',').map(value => value.trim()).filter(Boolean),
+      measurement_system: 'metric', onboarding_step,
+    })
+    await client.invalidateQueries({ queryKey: ['fitness', 'profile'] })
+  }
+  const next = async () => {
+    const current = step
+    if (current === 2 && !values.goal) { setError(tx(pt, 'Escolhe um objetivo ou seleciona apenas registar alimentação.', 'Choose a goal or select nutrition tracking only.')); return }
+    setSaving(true); setError('')
+    try { await persist(current + 1); setStep(current + 1) } catch { setError(tx(pt, 'Não foi possível guardar este passo. Tenta novamente.', 'Could not save this step. Try again.')) } finally { setSaving(false) }
+  }
+  const skip = async () => {
+    setSaving(true)
+    try { await api.fitness.updateProfile({ onboarding_skipped: true, onboarding_step: step }); await client.invalidateQueries({ queryKey: ['fitness', 'profile'] }); onDone() }
+    catch { setError(tx(pt, 'Não foi possível guardar. Tenta novamente.', 'Could not save. Try again.')) } finally { setSaving(false) }
+  }
+  const calculate = async () => {
+    if (preview || values.goal === 'track_only') return
+    if (!values.age || !values.height || !values.weight) { setError(tx(pt, 'Para calcular objetivos, volta atrás e indica idade, altura e peso.', 'To calculate targets, go back and enter your age, height and weight.')); return }
+    setSaving(true); setError('')
+    try {
+      const body: Parameters<typeof api.fitness.goalPreview>[0] = {
+        age: Number(values.age), height_cm: Number(values.height.replace(',', '.')), weight_kg: Number(values.weight.replace(',', '.')),
+        equation: values.equation, activity_level: values.activity,
+        goal: values.goal === 'build_muscle' ? 'gain_weight' : values.goal,
+        ...(weightGoal && values.targetWeight ? { target_weight_kg: Number(values.targetWeight.replace(',', '.')) } : {}),
+        ...(weightGoal && values.targetWeight && values.timeline === 'date' && values.targetDate ? { target_date: values.targetDate } : {}),
+        ...(weightGoal && values.targetWeight && values.timeline === 'duration' && values.duration ? { duration_weeks: Number(values.duration) } : {}),
+        ...(weightGoal && values.targetWeight && values.timeline === 'rate' && values.rate ? { weekly_rate_kg: Number(values.rate.replace(',', '.')) * (values.goal === 'lose_weight' ? -1 : 1) } : {}),
+      }
+      const result = await api.fitness.goalPreview(body); setPreview(result)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : tx(pt, 'Não foi possível calcular os objetivos.', 'Could not calculate targets.')) }
+    finally { setSaving(false) }
+  }
+  const finish = async (accept: boolean) => {
+    setSaving(true); setError('')
+    try {
+      if (accept && preview) await api.fitness.saveGoals({ calories: preview.calories, protein_g: preview.protein_g, carbs_g: preview.carbs_g, fat_g: preview.fat_g, source: 'calculated' })
+      if (values.weight) await api.fitness.saveWeight({ recorded_on: dateKey(new Date()), weight_kg: Number(values.weight.replace(',', '.')) })
+      await api.fitness.updateProfile({ onboarding_completed: true, onboarding_skipped: false, onboarding_step: 7 })
+      await client.invalidateQueries({ queryKey: ['fitness'] }); onDone()
+    } catch { setError(tx(pt, 'Não foi possível guardar o resumo. Tenta novamente.', 'Could not save your summary. Try again.')) } finally { setSaving(false) }
+  }
+  const titles = pt ? ['Bem-vindo ao Fitness', 'Sobre ti', 'O teu objetivo', 'Configurar o objetivo', 'Movimento diário', 'Preferências alimentares', 'Os teus objetivos sugeridos'] : ['Welcome to Fitness', 'About you', 'Your goal', 'Set up your goal', 'Daily movement', 'Food preferences', 'Your suggested targets']
+  const inputClass = 'mt-1 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40'
+  const field = (label: string, content: React.ReactNode, help?: string) => <label className="block text-sm font-medium text-foreground">{label}{content}<span className="mt-1 block text-xs font-normal text-muted-foreground">{help}</span></label>
+  return <div className="fixed inset-0 z-50 overflow-y-auto bg-background/95 px-4 py-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="fitness-onboarding-title">
+    <div className="mx-auto flex min-h-full max-w-2xl items-center"><section className="w-full rounded-2xl border border-border/50 bg-card p-5 shadow-apple-lg sm:p-8">
+      <div className="mb-6 flex items-center justify-between"><span className="text-xs font-medium text-muted-foreground">{step === 0 ? tx(pt, 'Opcional', 'Optional') : `${tx(pt, 'Passo', 'Step')} ${step} ${tx(pt, 'de', 'of')} 6`}</span><button disabled={saving} onClick={skip} className="min-h-10 rounded-lg px-3 text-sm text-muted-foreground hover:bg-muted">{tx(pt, 'Explorar sem configurar', 'Explore without setup')}</button></div>
+      {step > 0 && <div className="mb-6 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-accent transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${step / 6 * 100}%` }} /></div>}
+      <h1 id="fitness-onboarding-title" className="text-2xl font-semibold tracking-tight text-foreground">{titles[step]}</h1>
+      <p className="mt-2 text-sm text-muted-foreground">{step === 0 ? tx(pt, 'Regista refeições, acompanha objetivos e organiza os teus treinos. Começa pelo que te for útil.', 'Log meals, follow your goals and plan workouts. Start with what is useful to you.') : step === 1 ? tx(pt, 'Usamos estes dados apenas para uma estimativa inicial. Podes alterá-los mais tarde.', 'We use this information for an initial estimate. You can change it later.') : step === 6 ? tx(pt, 'São estimativas editáveis. Não precisas de objetivos nutricionais para registar refeições.', 'These are editable estimates. You do not need nutrition targets to log meals.') : ''}</p>
+      <div className="mt-6 space-y-4">
+        {step === 0 && <div className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">{tx(pt, 'A configuração é opcional e não usa IA. Podes começar já a explorar os treinos e a alimentação.', 'Setup is optional and does not use AI. You can explore workouts and nutrition now.')}</div>}
+        {step === 1 && <div className="grid gap-4 sm:grid-cols-2">{field(tx(pt, 'Idade', 'Age'), <input className={inputClass} type="number" min="13" max="110" value={values.age} onChange={event => update('age', event.target.value)} />, tx(pt, 'A estimativa energética só é apresentada entre os 19 e 78 anos.', 'Energy estimates are only available for ages 19–78.'))}{field(tx(pt, 'Altura (cm)', 'Height (cm)'), <input className={inputClass} inputMode="decimal" value={values.height} onChange={event => update('height', event.target.value)} />)}{field(tx(pt, 'Peso atual (kg)', 'Current weight (kg)'), <input className={inputClass} inputMode="decimal" value={values.weight} onChange={event => update('weight', event.target.value)} />)}{field(tx(pt, 'Equação de energia', 'Energy equation'), <select className={inputClass} value={values.equation} onChange={event => update('equation', event.target.value)}><option value="female">{tx(pt, 'Feminina', 'Female')}</option><option value="male">{tx(pt, 'Masculina', 'Male')}</option></select>, tx(pt, 'Escolhe a equação adequada; o Lumio não a infere do teu perfil.', 'Choose the suitable equation; Lumio does not infer it from your profile.'))}</div>}
+        {step === 2 && <div className="grid gap-2 sm:grid-cols-2">{[['lose_weight', 'Perder peso', 'Lose weight'], ['gain_weight', 'Ganhar peso', 'Gain weight'], ['build_muscle', 'Desenvolver músculo', 'Build muscle'], ['maintain', 'Manter o peso', 'Maintain weight'], ['recomposition', 'Recomposição corporal', 'Body recomposition'], ['general_fitness', 'Melhorar a condição física', 'Improve fitness'], ['track_only', 'Só registar alimentação', 'Track nutrition only']].map(([value, p, e]) => <button key={value} onClick={() => update('goal', value)} className={`min-h-12 rounded-xl border px-3 text-left text-sm transition-colors ${values.goal === value ? 'border-accent bg-accent/10 text-foreground' : 'border-border/60 hover:bg-muted'}`}>{tx(pt, p, e)}</button>)}</div>}
+        {step === 3 && values.goal !== 'maintain' && values.goal !== 'general_fitness' && values.goal !== 'track_only' && <div className="space-y-4">{(values.goal === 'lose_weight' || values.goal === 'gain_weight' || values.goal === 'build_muscle') && field(tx(pt, 'Peso desejado (kg)', 'Target weight (kg)'), <input className={inputClass} inputMode="decimal" value={values.targetWeight} onChange={event => update('targetWeight', event.target.value)} />, tx(pt, 'Opcional. A diferença total é calculada a partir do peso atual.', 'Optional. Total weight change is calculated from your current weight.'))}{values.targetWeight && <>{field(tx(pt, 'Como queres definir o prazo?', 'How would you like to set the timeline?'), <select className={inputClass} value={values.timeline} onChange={event => update('timeline', event.target.value)}><option value="rate">{tx(pt, 'Ritmo semanal', 'Weekly rate')}</option><option value="duration">{tx(pt, 'Duração', 'Duration')}</option><option value="date">{tx(pt, 'Data desejada', 'Target date')}</option></select>)}{values.timeline === 'rate' && field(tx(pt, 'Ritmo por semana (kg)', 'Weekly rate (kg)'), <input className={inputClass} inputMode="decimal" value={values.rate} onChange={event => update('rate', event.target.value)} />, tx(pt, 'A perda é limitada a 0,5 kg/semana e o ganho a 0,25 kg/semana.', 'Loss is limited to 0.5 kg/week and gain to 0.25 kg/week.'))}{values.timeline === 'duration' && field(tx(pt, 'Duração (semanas)', 'Duration (weeks)'), <input className={inputClass} type="number" min="1" max="260" value={values.duration} onChange={event => update('duration', event.target.value)} />)}{values.timeline === 'date' && field(tx(pt, 'Data desejada', 'Target date'), <input className={inputClass} type="date" value={values.targetDate} onChange={event => update('targetDate', event.target.value)} />)}</>}</div>}
+        {step === 3 && (values.goal === 'maintain' || values.goal === 'general_fitness' || values.goal === 'track_only' || values.goal === 'recomposition') && <p className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">{tx(pt, 'Não é necessário definir um peso alvo para este objetivo.', 'You do not need a target weight for this goal.')}</p>}
+        {step === 4 && <div className="grid gap-4 sm:grid-cols-2">{field(tx(pt, 'Atividade diária', 'Daily activity'), <select className={inputClass} value={values.activity} onChange={event => update('activity', event.target.value)}><option value="sedentary">{tx(pt, 'Pouco movimento no dia a dia', 'Mostly sitting during the day')}</option><option value="light">{tx(pt, 'Algumas caminhadas ou movimento leve', 'Some walking or light movement')}</option><option value="moderate">{tx(pt, 'Movimento regular durante o dia', 'Regular movement through the day')}</option><option value="active">{tx(pt, 'Trabalho ou rotina bastante ativa', 'Physically active work or routine')}</option><option value="very_active">{tx(pt, 'Muito ativo na maioria dos dias', 'Very active most days')}</option></select>)}{field(tx(pt, 'Treinos por semana', 'Workouts per week'), <select className={inputClass} value={values.frequency} onChange={event => update('frequency', event.target.value)}>{[0,1,2,3,4,5,6,7].map(count => <option key={count} value={count}>{count}</option>)}</select>)}</div>}
+        {step === 5 && <div className="space-y-4">{field(tx(pt, 'Preferências alimentares (opcional)', 'Food preferences (optional)'), <input className={inputClass} value={values.dietary} onChange={event => update('dietary', event.target.value)} placeholder={tx(pt, 'vegetariana, mediterrânica…', 'vegetarian, Mediterranean…')} />, tx(pt, 'Separa várias opções por vírgulas.', 'Separate multiple preferences with commas.'))}{field(tx(pt, 'Alergias (opcional)', 'Allergies (optional)'), <input className={inputClass} value={values.allergies} onChange={event => update('allergies', event.target.value)} placeholder={tx(pt, 'amendoim, marisco…', 'peanuts, shellfish…')} />)}</div>}
+        {step === 6 && (values.goal === 'track_only' ? <div className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">{tx(pt, 'Podes registar alimentação sem definir calorias ou macros.', 'You can log meals without setting calorie or macro targets.')}</div> : preview ? <div className="grid grid-cols-2 gap-3">{[[tx(pt, 'Manutenção', 'Maintenance'), `${preview.maintenance_kcal.toLocaleString(pt ? 'pt-PT' : 'en-GB')} kcal`], [tx(pt, 'Objetivo diário', 'Daily target'), `${preview.calories.toLocaleString(pt ? 'pt-PT' : 'en-GB')} kcal`], [tx(pt, 'Proteína', 'Protein'), `${preview.protein_g} g`], [tx(pt, 'Hidratos de carbono', 'Carbohydrates'), `${preview.carbs_g} g`], [tx(pt, 'Gordura', 'Fat'), `${preview.fat_g} g`], [tx(pt, 'Prazo estimado', 'Estimated timeline'), preview.assumptions.estimated_weeks ? `${preview.assumptions.estimated_weeks} ${tx(pt, 'semanas', 'weeks')}` : tx(pt, 'Sem previsão', 'No estimate')]].map(([label, value]) => <div key={label} className="rounded-xl border border-border/50 bg-background p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-lg font-semibold tabular-nums text-foreground">{value}</p></div>)}</div> : saving ? <p role="status" className="text-sm text-muted-foreground">{tx(pt, 'A calcular…', 'Calculating…')}</p> : <button onClick={calculate} className="min-h-11 rounded-xl border border-border px-4 text-sm">{tx(pt, 'Calcular novamente', 'Calculate preview')}</button>)}
+        {preview && step === 6 && <p className="text-xs text-muted-foreground">{tx(pt, 'Estimativa Mifflin–St Jeor; o nível de atividade inclui os treinos. Os resultados variam e não são uma previsão garantida.', 'Mifflin–St Jeor estimate; activity includes workouts. Results vary and are not a guaranteed prediction.')}</p>}
+        {error && <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      </div>
+      <div className="mt-7 flex flex-wrap justify-between gap-3">{step > 0 ? <button disabled={saving} onClick={() => setStep(value => value - 1)} className="min-h-11 rounded-xl border border-border px-4 text-sm hover:bg-muted">{tx(pt, 'Voltar', 'Back')}</button> : <span />}{step < 6 ? <button disabled={saving} onClick={() => step === 0 ? setStep(1) : void next()} className="min-h-11 rounded-xl bg-accent px-5 text-sm font-medium text-accent-foreground disabled:opacity-50">{tx(pt, 'Continuar', 'Continue')}</button> : <div className="flex gap-2"><button disabled={saving} onClick={() => void finish(false)} className="min-h-11 rounded-xl border border-border px-4 text-sm">{tx(pt, 'Continuar sem objetivos', 'Continue without targets')}</button><button disabled={saving || (!preview && values.goal !== 'track_only')} onClick={() => void finish(!!preview)} className="min-h-11 rounded-xl bg-accent px-5 text-sm font-medium text-accent-foreground">{values.goal === 'track_only' ? tx(pt, 'Começar a registar', 'Start tracking') : tx(pt, 'Guardar e continuar', 'Save and continue')}</button></div>}</div>
+    </section></div>
+  </div>
+}
+
+function WeightCard() {
+  const pt = useLang() === 'pt'
+  const client = useQueryClient()
+  const [amount, setAmount] = useState('')
+  const [recordedOn, setRecordedOn] = useState(dateKey(new Date()))
+  const [editing, setEditing] = useState<string | null>(null)
+  const weights = useQuery({ queryKey: ['fitness', 'weights'], queryFn: () => api.fitness.weightEntries() })
+  const save = useMutation({ mutationFn: (id?: string) => {
+    const parsed = Number(amount.replace(',', '.'))
+    if (!Number.isFinite(parsed) || parsed < 20 || parsed > 500) throw new Error('range')
+    return api.fitness.saveWeight({ recorded_on: recordedOn, weight_kg: parsed }, id)
+  }, onSuccess: () => { setAmount(''); setEditing(null); client.invalidateQueries({ queryKey: ['fitness', 'weights'] }); client.invalidateQueries({ queryKey: ['fitness', 'profile'] }) } })
+  const remove = useMutation({ mutationFn: api.fitness.deleteWeight, onSuccess: () => { client.invalidateQueries({ queryKey: ['fitness', 'weights'] }); client.invalidateQueries({ queryKey: ['fitness', 'profile'] }) } })
+  const entries = weights.data ?? []
+  const latest = entries[0]
+  const change = entries.length > 1 ? Number(latest.weight_kg) - Number(entries[1].weight_kg) : null
+  const beginEdit = (entry: typeof entries[number]) => { setEditing(entry.id); setAmount(String(entry.weight_kg)); setRecordedOn(entry.recorded_on) }
+  return <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5">
+    <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent"><Scale className="size-5" /></span><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold">{tx(pt, 'Peso', 'Weight')}</h2>{weights.isLoading ? <p className="mt-1 text-xs text-muted-foreground">{tx(pt, 'A carregar…', 'Loading…')}</p> : latest ? <div className="mt-1 flex items-baseline gap-2"><span className="text-2xl font-semibold tracking-tight tabular-nums">{Number(latest.weight_kg).toLocaleString(pt ? 'pt-PT' : 'en-GB')} kg</span><span className="text-xs text-muted-foreground">{change === null ? tx(pt, 'primeiro registo', 'latest') : `${change > 0 ? '+' : ''}${change.toLocaleString(pt ? 'pt-PT' : 'en-GB')} kg`}</span></div> : <p className="mt-1 text-sm text-muted-foreground">{tx(pt, 'Ainda sem registos.', 'No measurements yet.')}</p>}</div></div>
+    <form className="mt-4 grid grid-cols-[1fr_1.2fr_auto] items-end gap-2" onSubmit={event => { event.preventDefault(); save.mutate(editing ?? undefined) }}><label className="min-w-0 text-xs text-muted-foreground">{tx(pt, 'Peso (kg)', 'Weight (kg)')}<input aria-label={tx(pt, 'Peso em kg', 'Weight in kg')} inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} className="mt-1 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm text-foreground" /></label><label className="min-w-0 text-xs text-muted-foreground">{tx(pt, 'Data', 'Date')}<input aria-label={tx(pt, 'Data do peso', 'Weight date')} type="date" value={recordedOn} onChange={event => setRecordedOn(event.target.value)} className="mt-1 h-11 w-full rounded-xl border border-input bg-background px-2 text-sm text-foreground" /></label><button disabled={!amount || save.isPending} className="h-11 rounded-xl bg-accent px-3 text-sm font-medium text-accent-foreground disabled:opacity-50">{editing ? tx(pt, 'Guardar', 'Save') : tx(pt, 'Registar', 'Log')}</button></form>
+    {save.isError && <p role="alert" className="mt-2 text-xs text-destructive">{tx(pt, 'Introduz um peso válido entre 20 e 500 kg.', 'Enter a valid weight from 20 to 500 kg.')}</p>}
+    {entries.length > 0 && <div className="mt-3 divide-y divide-border/40">{entries.slice(0, 3).map(entry => <div key={entry.id} className="flex min-h-10 items-center gap-2 text-xs"><span className="flex-1 text-muted-foreground">{new Date(`${entry.recorded_on}T12:00:00`).toLocaleDateString(pt ? 'pt-PT' : 'en-GB', { dateStyle: 'medium' })}</span><span className="font-medium tabular-nums">{Number(entry.weight_kg).toLocaleString(pt ? 'pt-PT' : 'en-GB')} kg</span><button aria-label={`${tx(pt, 'Editar peso', 'Edit weight')} ${entry.recorded_on}`} onClick={() => beginEdit(entry)} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted"><Pencil className="size-3.5" /></button><button aria-label={`${tx(pt, 'Apagar peso', 'Delete weight')} ${entry.recorded_on}`} onClick={() => remove.mutate(entry.id)} className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 className="size-3.5" /></button></div>)}</div>}
+  </section>
+}
+
+function WaterCard({ day }: { day: string }) {
+  const pt = useLang() === 'pt'
+  const client = useQueryClient()
+  const [custom, setCustom] = useState('')
+  const [goal, setGoal] = useState('')
+  const [editing, setEditing] = useState<string | null>(null)
+  const water = useQuery({ queryKey: ['fitness', 'water', day], queryFn: () => api.fitness.waterDay(day) })
+  const add = useMutation({ mutationFn: (ml: number) => api.fitness.addWater(ml), onSuccess: () => client.invalidateQueries({ queryKey: ['fitness', 'water', day] }) })
+  const edit = useMutation({ mutationFn: ({ id, amount }: { id: string; amount: number }) => api.fitness.updateWater(id, amount), onSuccess: () => { setEditing(null); setCustom(''); client.invalidateQueries({ queryKey: ['fitness', 'water', day] }) } })
+  const remove = useMutation({ mutationFn: api.fitness.deleteWater, onSuccess: () => client.invalidateQueries({ queryKey: ['fitness', 'water', day] }) })
+  const saveGoal = useMutation({ mutationFn: () => api.fitness.saveWaterGoal(Number(goal)), onSuccess: () => { setGoal(''); client.invalidateQueries({ queryKey: ['fitness', 'water', day] }) } })
+  const current = water.data?.total_ml ?? 0
+  const target = water.data?.target_ml
+  const progress = target ? Math.min(100, current / target * 100) : 0
+  return <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5">
+    <div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-sky-500/10 text-sky-600"><Droplets className="size-5" /></span><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold">{tx(pt, 'Água', 'Water')}</h2><p className="mt-1 text-sm tabular-nums"><strong className="text-lg">{current.toLocaleString(pt ? 'pt-PT' : 'en-GB')} ml</strong>{target ? <span className="text-muted-foreground"> / {target.toLocaleString(pt ? 'pt-PT' : 'en-GB')} ml</span> : <span className="ml-2 text-xs text-muted-foreground">{tx(pt, 'define um objetivo opcional', 'optional target')}</span>}</p></div></div>
+    {target && <div role="progressbar" aria-label={tx(pt, 'Progresso de água', 'Water progress')} aria-valuenow={current} aria-valuemax={target} className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-sky-500 transition-[width] duration-300 motion-reduce:transition-none" style={{ width: `${progress}%` }} /></div>}
+    <div className="mt-3 flex flex-wrap gap-2">{[150, 250, 500].map(ml => <button key={ml} disabled={add.isPending} onClick={() => add.mutate(ml)} className="min-h-10 rounded-xl border border-border px-3 text-xs font-medium hover:bg-muted">+{ml} ml</button>)}<form className="flex min-w-0 flex-1 gap-2" onSubmit={event => { event.preventDefault(); const amount = Number(custom); if (amount > 0 && amount <= 5000) { add.mutate(amount); setCustom('') } }}><input aria-label={tx(pt, 'Outra quantidade em ml', 'Custom amount in ml')} inputMode="numeric" value={custom} onChange={event => setCustom(event.target.value)} placeholder={tx(pt, 'Outra quantidade', 'Other amount')} className="h-10 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-xs" /><button disabled={!custom || add.isPending} className="h-10 rounded-xl bg-accent px-3 text-xs font-medium text-accent-foreground disabled:opacity-50">{tx(pt, 'Adicionar', 'Add')}</button></form></div>
+    <div className="mt-3 flex items-center gap-2"><input aria-label={tx(pt, 'Objetivo de água em ml', 'Water target in ml')} inputMode="numeric" value={goal || target?.toString() || ''} onChange={event => setGoal(event.target.value)} placeholder={tx(pt, 'Objetivo opcional em ml', 'Optional target in ml')} className="h-10 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-xs" /><button disabled={!goal || saveGoal.isPending} onClick={() => saveGoal.mutate()} className="h-10 rounded-xl border border-border px-3 text-xs font-medium hover:bg-muted">{tx(pt, 'Guardar objetivo', 'Save target')}</button></div>
+    {water.data?.entries.length ? <div className="mt-2 flex flex-wrap gap-1.5">{water.data.entries.map(entry => <span key={entry.id} className="inline-flex items-center gap-1 rounded-lg bg-muted px-2 py-1 text-xs tabular-nums"><button aria-label={`${tx(pt, 'Editar', 'Edit')} ${entry.amount_ml} ml`} onClick={() => { setEditing(entry.id); setCustom(String(entry.amount_ml)) }}>{entry.amount_ml} ml</button><button aria-label={`${tx(pt, 'Remover', 'Remove')} ${entry.amount_ml} ml`} onClick={() => remove.mutate(entry.id)} className="px-1 text-muted-foreground hover:text-destructive">×</button></span>)}</div> : null}
+    {editing && <form className="mt-2 flex gap-2" onSubmit={event => { event.preventDefault(); const amount = Number(custom); if (amount > 0 && amount <= 5000) edit.mutate({ id: editing, amount }) }}><input aria-label={tx(pt, 'Editar quantidade de água em ml', 'Edit water amount in ml')} inputMode="numeric" value={custom} onChange={event => setCustom(event.target.value)} className="h-10 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-xs" /><button disabled={!custom || edit.isPending} className="h-10 rounded-xl bg-accent px-3 text-xs font-medium text-accent-foreground">{tx(pt, 'Guardar', 'Save')}</button><button type="button" onClick={() => { setEditing(null); setCustom('') }} className="h-10 rounded-xl border border-border px-3 text-xs">{tx(pt, 'Cancelar', 'Cancel')}</button></form>}
+  </section>
+}
+
+function ProgressChart({ title, data, color = 'var(--accent)', unit = '' }: { title: string; data: { label: string; value: number }[]; color?: string; unit?: string }) {
+  const pt = useLang() === 'pt'
+  if (!data.length) return <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5"><h2 className="text-sm font-semibold">{title}</h2><div className="grid min-h-28 place-items-center text-center"><p className="text-sm text-muted-foreground">{tx(pt, 'Ainda não há dados neste período.', 'No data in this period yet.')}</p></div></section>
+  const values = data.map(point => point.value)
+  const min = Math.min(...values); const max = Math.max(...values); const spread = Math.max(max - min, 1)
+  const points = data.map((point, index) => `${data.length === 1 ? 50 : 8 + index * 84 / (data.length - 1)},${78 - (point.value - min) / spread * 62}`).join(' ')
+  return <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5"><div className="flex items-baseline justify-between gap-2"><h2 className="text-sm font-semibold">{title}</h2><span className="text-xs tabular-nums text-muted-foreground">{min === max ? max.toLocaleString(pt ? 'pt-PT' : 'en-GB') : `${min.toLocaleString(pt ? 'pt-PT' : 'en-GB')} – ${max.toLocaleString(pt ? 'pt-PT' : 'en-GB')}`} {unit}</span></div><svg viewBox="0 0 100 90" role="img" aria-label={title} className="mt-4 h-40 w-full overflow-visible"><line x1="5" x2="95" y1="80" y2="80" stroke="var(--border)" strokeWidth="1" /><polyline points={points} fill="none" stroke={color} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />{data.map((point, index) => { const x = data.length === 1 ? 50 : 8 + index * 84 / (data.length - 1); const y = 78 - (point.value - min) / spread * 62; return <circle key={point.label} cx={x} cy={y} r="2" fill={color}><title>{`${point.label}: ${point.value}${unit}`}</title></circle> })}</svg><div className="flex justify-between gap-2 text-[10px] text-muted-foreground"><span>{data[0].label}</span><span>{data.at(-1)?.label}</span></div></section>
+}
+
+function ProgressPage() {
+  const pt = useLang() === 'pt'
+  const [period, setPeriod] = useState<'7' | '30' | '90' | '365' | 'all'>('30')
+  const progress = useQuery({ queryKey: ['fitness', 'progress', period], queryFn: () => api.fitness.progress(period) })
+  const profile = useQuery({ queryKey: ['fitness', 'profile'], queryFn: api.fitness.profile })
+  const goalHistory = useQuery({ queryKey: ['fitness', 'goal-history'], queryFn: api.fitness.goalHistory })
+  const data = progress.data
+  const dateLabel = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString(pt ? 'pt-PT' : 'en-GB', { day: 'numeric', month: 'short' })
+  const points = (rows: { date: string; calories?: number; protein_g?: number; carbs_g?: number; fat_g?: number; count?: number; volume_kg_reps?: number }[], key: 'calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'count' | 'volume_kg_reps') => rows.map(row => ({ label: dateLabel(row.date), value: Number(row[key] ?? 0) }))
+  const weightData = [...(data?.weights ?? [])].reverse().map(entry => ({ label: dateLabel(entry.recorded_on), value: Number(entry.weight_kg) }))
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold tracking-tight">{tx(pt, 'O teu progresso', 'Your progress')}</h2><p className="mt-1 text-sm text-muted-foreground">{tx(pt, 'Evolução com base nos teus registos.', 'Trends based on your records.')}</p></div><div className="flex rounded-xl border border-border/60 bg-card p-1" role="group" aria-label={tx(pt, 'Período do progresso', 'Progress period')}>{(['7','30','90','365','all'] as const).map(value => <button key={value} aria-pressed={period === value} onClick={() => setPeriod(value)} className={`min-h-9 rounded-lg px-2.5 text-xs ${period === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{value === 'all' ? tx(pt, 'Tudo', 'All') : `${value}d`}</button>)}</div></div>
+    {profile.data?.target_weight_kg != null && <p className="rounded-xl bg-muted/40 px-4 py-3 text-sm">{tx(pt, 'Peso desejado', 'Target weight')}: <strong className="tabular-nums">{profile.data.target_weight_kg.toLocaleString(pt ? 'pt-PT' : 'en-GB')} kg</strong>{profile.data.target_date && ` · ${tx(pt, 'até', 'by')} ${new Date(`${profile.data.target_date}T12:00:00`).toLocaleDateString(pt ? 'pt-PT' : 'en-GB')}`}</p>}
+    {progress.isLoading ? <div className="grid gap-4 md:grid-cols-2"><div className="h-56 animate-pulse rounded-2xl bg-muted/60" /><div className="h-56 animate-pulse rounded-2xl bg-muted/60" /></div> : progress.isError ? <p role="alert" className="rounded-xl bg-destructive/10 p-4 text-sm text-destructive">{tx(pt, 'Não foi possível carregar o progresso.', 'Could not load progress.')}</p> : <div className="grid gap-4 md:grid-cols-2"><ProgressChart title={tx(pt, 'Peso', 'Weight')} data={weightData} unit="kg" /><ProgressChart title={tx(pt, 'Calorias registadas', 'Calories logged')} data={points(data?.nutrition ?? [], 'calories')} unit="kcal" /><ProgressChart title={tx(pt, 'Proteína', 'Protein')} data={points(data?.nutrition ?? [], 'protein_g')} unit="g" /><ProgressChart title={tx(pt, 'Hidratos de carbono', 'Carbohydrates')} data={points(data?.nutrition ?? [], 'carbs_g')} unit="g" /><ProgressChart title={tx(pt, 'Gordura', 'Fat')} data={points(data?.nutrition ?? [], 'fat_g')} unit="g" /><ProgressChart title={tx(pt, 'Treinos concluídos', 'Completed workouts')} data={points(data?.workouts ?? [], 'count')} /><ProgressChart title={tx(pt, 'Volume de treino', 'Workout volume')} data={points(data?.workouts ?? [], 'volume_kg_reps')} unit="kg × reps" /></div>}
+    {goalHistory.isError && <p role="status" className="text-xs text-muted-foreground">{tx(pt, 'O histórico de objetivos está indisponível.', 'Goal history is unavailable.')}</p>}
+    {!!goalHistory.data?.length && <details className="rounded-xl border border-border/50 bg-card px-4 py-3"><summary className="cursor-pointer text-sm font-medium">{tx(pt, 'Histórico de objetivos', 'Goal history')}</summary><ul className="mt-2 divide-y divide-border/40">{goalHistory.data.slice(0, 5).map(goal => <li key={goal.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-xs"><span className="text-muted-foreground">{new Date(goal.created_at).toLocaleDateString(pt ? 'pt-PT' : 'en-GB', { dateStyle: 'medium' })}</span><strong className="tabular-nums">{goal.calories} kcal · P {goal.protein_g} · C {goal.carbs_g} · G {goal.fat_g} g</strong><span className="text-muted-foreground">{goal.source === 'calculated' ? tx(pt, 'Calculado', 'Calculated') : tx(pt, 'Manual', 'Manual')}</span></li>)}</ul></details>}
+  </div>
+}
 
 function MacroTrack({ label, consumed, target, tone }: { label: string; consumed: number; target: number | null; tone: string }) {
   const progress = target && target > 0 ? Math.min(100, consumed / target * 100) : 0
@@ -24,30 +192,31 @@ function MacroTrack({ label, consumed, target, tone }: { label: string; consumed
 function DailySummary({ day, data, loading, onDayChange, onSaveGoals }: {
   day: string; data?: FitnessDay; loading: boolean; onDayChange: (day: string) => void; onSaveGoals: (goals: NutritionValues) => void
 }) {
+  const pt = useLang() === 'pt'
   const current = new Date(`${day}T12:00:00`)
   const consumed = data?.totals.calories ?? 0
   const goals = data?.goals
   const ring = goals?.calories ? Math.min(100, consumed / goals.calories * 100) : 0
-  return <section aria-label="Daily nutrition summary" className="rounded-2xl border border-border/50 bg-card px-5 py-5 sm:px-6 lg:py-6">
+  return <section aria-label={tx(pt, 'Resumo nutricional diário', 'Daily nutrition summary')} className="rounded-2xl border border-border/50 bg-card px-5 py-5 sm:px-6 lg:py-6">
     <div className="mb-6 flex items-center justify-between gap-3">
-      <div><h2 className="text-sm font-medium">Daily nutrition</h2><p className="mt-1 text-xs text-muted-foreground">{current.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
+      <div><h2 className="text-sm font-medium">{tx(pt, 'Alimentação de hoje', 'Daily nutrition')}</h2><p className="mt-1 text-xs text-muted-foreground">{current.toLocaleDateString(pt ? 'pt-PT' : 'en-GB', { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
       <div className="flex items-center gap-1">
-        {day !== dateKey(new Date()) && <button onClick={() => onDayChange(dateKey(new Date()))} className="rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">Today</button>}
+        {day !== dateKey(new Date()) && <button onClick={() => onDayChange(dateKey(new Date()))} className="rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">{tx(pt, 'Hoje', 'Today')}</button>}
         <details className="relative mr-1">
-          <summary className="cursor-pointer list-none rounded-lg px-2.5 py-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">Targets</summary>
+          <summary className="cursor-pointer list-none rounded-lg px-2.5 py-2 text-xs font-medium text-accent transition-colors hover:bg-muted">{tx(pt, 'Editar objetivos', 'Edit goals')}</summary>
           <form className="absolute right-0 top-10 z-20 w-64 space-y-3 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-apple-lg" onSubmit={event => {
             event.preventDefault()
             const form = new FormData(event.currentTarget)
             onSaveGoals({ calories: Number(form.get('calories')), protein_g: Number(form.get('protein_g')), carbs_g: Number(form.get('carbs_g')), fat_g: Number(form.get('fat_g')) })
           }}>
-            <p className="text-sm font-medium">Daily targets</p>
+            <p className="text-sm font-medium">{tx(pt, 'Objetivos diários', 'Daily targets')}</p>
             {([
-              ['calories', 'Calories · kcal', goals?.calories ?? '', 500],
-              ['protein_g', 'Protein · g', goals?.protein_g ?? '', 0],
-              ['carbs_g', 'Carbohydrates · g', goals?.carbs_g ?? '', 0],
-              ['fat_g', 'Fat · g', goals?.fat_g ?? '', 0],
+              ['calories', tx(pt, 'Calorias · kcal', 'Calories · kcal'), goals?.calories ?? '', 500],
+              ['protein_g', tx(pt, 'Proteína · g', 'Protein · g'), goals?.protein_g ?? '', 0],
+              ['carbs_g', tx(pt, 'Hidratos de carbono · g', 'Carbohydrates · g'), goals?.carbs_g ?? '', 0],
+              ['fat_g', tx(pt, 'Gordura · g', 'Fat · g'), goals?.fat_g ?? '', 0],
             ] as const).map(([name, label, value, min]) => <label key={name} className="block text-xs text-muted-foreground">{label}<input required name={name} type="number" min={min} className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground" defaultValue={value} /></label>)}
-            <button className="h-9 w-full rounded-lg bg-accent text-sm font-medium text-accent-foreground">Save targets</button>
+            <button className="h-9 w-full rounded-lg bg-accent text-sm font-medium text-accent-foreground">{tx(pt, 'Guardar objetivos', 'Save targets')}</button>
           </form>
         </details>
         <button aria-label="Previous day" onClick={() => onDayChange(dateKey(new Date(current.getTime() - 86400000)))} className="grid size-9 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><ChevronLeft className="size-4" /></button>
@@ -57,11 +226,11 @@ function DailySummary({ day, data, loading, onDayChange, onSaveGoals }: {
     {loading ? <div className="grid gap-8 md:grid-cols-[1fr_1.2fr]"><div className="h-28 animate-pulse rounded-xl bg-muted/60" /><div className="h-24 animate-pulse rounded-xl bg-muted/60" /></div> : <div className="grid gap-7 md:grid-cols-[1fr_1.2fr] md:items-center">
       <div className="flex items-center gap-5">
         {goals?.calories ? <><div role="img" aria-label={`${Math.round(consumed)} of ${goals.calories} calories consumed`} className="relative grid size-32 shrink-0 place-items-center rounded-full transition-[background] duration-500 motion-reduce:transition-none" style={{ background: `conic-gradient(var(--accent) ${ring}%, var(--muted) 0)` }}>
-          <div className="grid size-[6.4rem] place-items-center rounded-full bg-card text-center"><div><div className="text-2xl font-semibold tracking-tight tabular-nums text-card-foreground">{Math.round(consumed)}</div><div className="text-[11px] text-muted-foreground">kcal eaten</div></div></div>
+          <div className="grid size-[6.4rem] place-items-center rounded-full bg-card text-center"><div><div className="text-2xl font-semibold tracking-tight tabular-nums text-card-foreground">{Math.round(consumed)}</div><div className="text-[11px] text-muted-foreground">{tx(pt, 'kcal consumidas', 'kcal eaten')}</div></div></div>
         </div>
-        <div className="min-w-0"><div className="text-3xl font-semibold tracking-tight tabular-nums text-foreground">{Math.max(0, goals.calories - Math.round(consumed))}</div><div className="text-sm text-muted-foreground">calories remaining</div><div className="mt-2 text-xs tabular-nums text-muted-foreground">of {goals.calories.toLocaleString()} kcal</div></div></> : <div className="min-w-0 flex-1"><div className="text-lg font-semibold tracking-tight text-foreground">No daily targets yet</div><p className="mt-1 text-sm text-muted-foreground">You can still log food. Set targets when you’re ready.</p></div>}
+        <div className="min-w-0"><div className="text-3xl font-semibold tracking-tight tabular-nums text-foreground">{Math.max(0, goals.calories - Math.round(consumed))}</div><div className="text-sm text-muted-foreground">{tx(pt, 'calorias restantes', 'calories remaining')}</div><div className="mt-2 text-xs tabular-nums text-muted-foreground">{tx(pt, 'de', 'of')} {goals.calories.toLocaleString(pt ? 'pt-PT' : 'en-GB')} kcal</div></div></> : <div className="min-w-0 flex-1"><div className="text-lg font-semibold tracking-tight text-foreground">{tx(pt, 'Ainda sem objetivos diários', 'No daily targets yet')}</div><p className="mt-1 text-sm text-muted-foreground">{tx(pt, 'Podes registar alimentação e definir objetivos quando quiseres.', 'You can still log food and set targets when you’re ready.')}</p></div>}
       </div>
-      <div className="grid gap-4 sm:grid-cols-3"><MacroTrack label="Protein" consumed={data?.totals.protein_g ?? 0} target={goals?.protein_g ?? null} tone="bg-sky-500" /><MacroTrack label="Carbs" consumed={data?.totals.carbs_g ?? 0} target={goals?.carbs_g ?? null} tone="bg-amber-500" /><MacroTrack label="Fat" consumed={data?.totals.fat_g ?? 0} target={goals?.fat_g ?? null} tone="bg-rose-400" /></div>
+      <div className="grid gap-4 sm:grid-cols-3"><MacroTrack label={tx(pt, 'Proteína', 'Protein')} consumed={data?.totals.protein_g ?? 0} target={goals?.protein_g ?? null} tone="bg-sky-500" /><MacroTrack label={tx(pt, 'Hidratos', 'Carbs')} consumed={data?.totals.carbs_g ?? 0} target={goals?.carbs_g ?? null} tone="bg-amber-500" /><MacroTrack label={tx(pt, 'Gordura', 'Fat')} consumed={data?.totals.fat_g ?? 0} target={goals?.fat_g ?? null} tone="bg-rose-400" /></div>
     </div>}
   </section>
 }
@@ -74,8 +243,8 @@ function FoodCard({ food, onChoose, onFavorite, favorite }: { food: FoodResult; 
   </div>
 }
 
-function FoodLogger({ recent, favorites, favoriteIds, day, onFavoriteChange, onAddMeal }: {
-  recent: FoodResult[]; favorites: FoodResult[]; favoriteIds: Set<string>; day: string; onFavoriteChange: (food: FoodResult, favorite: boolean) => void; onAddMeal: (food: FoodResult, type: MealType, grams: number, foodId?: string, day?: string) => void
+function FoodLogger({ recent, favorites, favoriteIds, day, onFavoriteChange, onAddMeal, openTrigger = 0 }: {
+  recent: FoodResult[]; favorites: FoodResult[]; favoriteIds: Set<string>; day: string; onFavoriteChange: (food: FoodResult, favorite: boolean) => void; onAddMeal: (food: FoodResult, type: MealType, grams: number, foodId?: string, day?: string) => void; openTrigger?: number
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -87,6 +256,7 @@ function FoodLogger({ recent, favorites, favoriteIds, day, onFavoriteChange, onA
   const [customName, setCustomName] = useState('')
   const [customValues, setCustomValues] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '' })
   const [customFood, setCustomFood] = useState<FoodResult | null>(null)
+  useEffect(() => { if (openTrigger > 0) setOpen(true) }, [openTrigger])
   const foods = useQuery({ queryKey: ['fitness', 'foods', searched], queryFn: ({ signal }) => api.fitness.foods(searched, signal), enabled: searched.length > 1, staleTime: 15 * 60_000 })
   const custom = useMutation({ mutationFn: () => api.fitness.createCustomFood({ name: customName.trim(), serving_size: 'Per 100 g', calories: Number(customValues.calories), protein_g: Number(customValues.protein_g), carbs_g: Number(customValues.carbs_g), fat_g: Number(customValues.fat_g) }), onSuccess: food => { setCustomFood(food); setSelected(food); setCustomOpen(false); toast.success('Custom food saved') }, onError: () => toast.error('Could not save this food') })
   const isFavorite = (food: FoodResult) => favoriteIds.has(food.source_id ?? food.id)
@@ -344,17 +514,38 @@ function MealPlans({ onChanged, view }: { onChanged: () => void; view: 'planner'
   </section>
 }
 
+function TodayPage({ day, setDay, diary, onOpenFood, onOpenWorkouts, onEditGoals }: { day: string; setDay: (day: string) => void; diary: { data?: FitnessDay; isLoading: boolean; isError: boolean }; onOpenFood: () => void; onOpenWorkouts: () => void; onEditGoals: () => void }) {
+  const pt = useLang() === 'pt'
+  const events = useQuery({ queryKey: ['calendar', 'events'], queryFn: api.calendar.list, staleTime: 60_000 })
+  const todayEvents = (events.data ?? []).filter(event => event.training_session_id && event.start_time.startsWith(day))
+  const currentDate = new Date(`${day}T12:00:00`)
+  return <div className="space-y-4">
+    <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold tracking-tight">{currentDate.toLocaleDateString(pt ? 'pt-PT' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</h2><p className="mt-1 text-sm text-muted-foreground">{tx(pt, 'Resumo do teu dia', 'Your daily overview')}</p></div><div className="flex gap-1"><button aria-label={tx(pt, 'Dia anterior', 'Previous day')} onClick={() => setDay(dateKey(new Date(currentDate.getTime() - 86400000)))} className="grid size-10 place-items-center rounded-xl hover:bg-muted"><ChevronLeft className="size-4" /></button><button aria-label={tx(pt, 'Próximo dia', 'Next day')} onClick={() => setDay(dateKey(new Date(currentDate.getTime() + 86400000)))} className="grid size-10 place-items-center rounded-xl hover:bg-muted"><ChevronRight className="size-4" /></button></div></div>
+    <div className="grid gap-3 sm:grid-cols-3"><button onClick={onOpenFood} className="flex min-h-14 items-center gap-3 rounded-xl bg-accent px-4 text-left text-sm font-medium text-accent-foreground hover:opacity-90"><Plus className="size-4" />{tx(pt, 'Registar alimentação', 'Log food')}</button><button onClick={onOpenWorkouts} className="flex min-h-14 items-center gap-3 rounded-xl border border-border bg-card px-4 text-left text-sm font-medium hover:bg-muted"><Dumbbell className="size-4" />{tx(pt, 'Começar treino', 'Start workout')}</button><button onClick={onEditGoals} className="flex min-h-14 items-center gap-3 rounded-xl border border-border bg-card px-4 text-left text-sm font-medium hover:bg-muted"><Pencil className="size-4" />{tx(pt, 'Editar objetivos', 'Edit goals')}</button></div>
+    <DailySummary day={day} data={diary.data} loading={diary.isLoading} onDayChange={setDay} onSaveGoals={() => onEditGoals()} />
+    {diary.isError && <p role="alert" className="rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">{tx(pt, 'Não foi possível carregar a alimentação de hoje.', 'Could not load today’s nutrition.')}</p>}
+    <div className="grid items-start gap-4 lg:grid-cols-2"><WeightCard /><WaterCard day={day} /></div>
+    <section className="rounded-2xl border border-border/50 bg-card p-4 sm:p-5"><div className="flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">{tx(pt, 'Treino de hoje', 'Today’s workout')}</h2>{events.isLoading ? <p className="mt-1 text-xs text-muted-foreground">{tx(pt, 'A carregar…', 'Loading…')}</p> : events.isError ? <p role="status" className="mt-1 text-xs text-muted-foreground">{tx(pt, 'A agenda está indisponível.', 'Calendar is unavailable.')}</p> : todayEvents.length ? <ul className="mt-2 space-y-1">{todayEvents.map(event => <li key={event.id} className="text-sm">{event.title} <span className="text-xs text-muted-foreground">{new Date(event.start_time).toLocaleTimeString(pt ? 'pt-PT' : 'en-GB', { hour: '2-digit', minute: '2-digit' })}</span></li>)}</ul> : <p className="mt-1 text-sm text-muted-foreground">{tx(pt, 'Não tens treinos planeados para hoje.', 'No workout is planned today.')}</p>}</div><button onClick={onOpenWorkouts} className="min-h-10 rounded-xl border border-border px-3 text-xs font-medium hover:bg-muted">{tx(pt, 'Ver treinos', 'View workouts')}</button></div></section>
+    {diary.data?.meals.length === 0 && <p className="text-sm text-muted-foreground">{tx(pt, 'Ainda não registaste refeições hoje. Começa por adicionar uma.', 'No meals logged today yet. Add your first meal.')}</p>}
+  </div>
+}
+
 export function Fitness() {
   const [day, setDay] = useState(() => dateKey(new Date()))
-  const [tab, setTab] = useState<'nutrition' | 'workouts'>('nutrition')
+  const [tab, setTab] = useState<'today' | 'nutrition' | 'workouts' | 'progress'>('today')
   const [nutritionSection, setNutritionSection] = useState<'diary' | 'planner' | 'shopping'>('diary')
+  const [foodTrigger, setFoodTrigger] = useState(0)
+  const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardStart, setWizardStart] = useState(0)
+  const pt = useLang() === 'pt'
   const [params] = useSearchParams()
-  useEffect(() => { if (params.get('tab') === 'workouts') setTab('workouts') }, [params])
+  useEffect(() => { if (params.get('tab') === 'workouts') setTab('workouts'); else if (params.get('tab') === 'progress') setTab('progress'); else if (params.get('tab') === 'nutrition') setTab('nutrition') }, [params])
   const queryClient = useQueryClient()
   const diary = useQuery({ queryKey: ['fitness', 'day', day], queryFn: () => api.fitness.day(day) })
+  const profile = useQuery({ queryKey: ['fitness', 'profile'], queryFn: api.fitness.profile })
   const recent = useQuery({ queryKey: ['fitness', 'recent'], queryFn: api.fitness.recentFoods, enabled: tab === 'nutrition' })
   const favorites = useQuery({ queryKey: ['fitness', 'favorites'], queryFn: api.fitness.favorites, enabled: tab === 'nutrition' })
-  const refreshNutrition = () => { queryClient.invalidateQueries({ queryKey: ['fitness', 'day'] }); queryClient.invalidateQueries({ queryKey: ['fitness', 'recent'] }) }
+  const refreshNutrition = () => { void queryClient.invalidateQueries({ queryKey: ['fitness', 'day'] }); void queryClient.invalidateQueries({ queryKey: ['fitness', 'recent'] }); void queryClient.invalidateQueries({ queryKey: ['fitness', 'progress'] }) }
   const addMeal = useMutation({ mutationFn: ({ food, type, grams, foodId }: { food: FoodResult; type: MealType; grams: number; foodId?: string }) => {
     if (!Number.isFinite(grams) || grams <= 0) throw new Error('Enter a valid amount')
     return api.fitness.addMeal({ food_name: food.name, quantity_g: grams, meal_type: type, source: food.source ?? 'open_food_facts', source_id: food.source === 'manual' ? null : food.source_id ?? food.id,
@@ -364,6 +555,9 @@ export function Fitness() {
   const repeatMeal = useMutation({ mutationFn: ({ id, day }: { id: string; day: string }) => api.fitness.repeatMeal(id, `${day}T12:00:00`), onSuccess: () => { refreshNutrition(); toast.success('Meal repeated') }, onError: () => toast.error('Could not repeat meal') })
   const editMeal = useMutation({ mutationFn: ({ id, values }: { id: string; values: { meal_type: MealType; food_name: string; quantity_g: number } }) => api.fitness.updateMeal(id, values), onSuccess: refreshNutrition, onError: () => toast.error('Could not update meal') })
   const goals = useMutation({ mutationFn: api.fitness.saveGoals, onSuccess: refreshNutrition, onError: () => toast.error('Could not update targets') })
+  const recentFoods = recent.data ?? emptyFoods
+  const favoriteFoods = favorites.data ?? emptyFoods
+  const favoriteIds = useMemo(() => new Set(favoriteFoods.flatMap(food => [food.id, food.source_id ?? ''])), [favoriteFoods])
   const favorite = useMutation({ mutationFn: ({ food, value }: { food: FoodResult; value: boolean }) => {
     const saved = favoriteFoods.find(item => item.id === food.id || (item.source_id && item.source_id === (food.source_id ?? food.id)))
     if (saved) return api.fitness.updateFavorite(saved.id, value)
@@ -371,18 +565,24 @@ export function Fitness() {
     return Promise.resolve(undefined)
   },
   onSuccess: () => queryClient.invalidateQueries({ queryKey: ['fitness', 'favorites'] }), onError: () => toast.error('Could not update favorites') })
-  const recentFoods = recent.data ?? emptyFoods
-  const favoriteFoods = favorites.data ?? emptyFoods
-  const favoriteIds = useMemo(() => new Set(favoriteFoods.flatMap(food => [food.id, food.source_id ?? ''])), [favoriteFoods])
+  const showGoalSetup = () => { setWizardStart(1); setWizardOpen(true) }
+  const finishWizard = async () => { setWizardOpen(false); await profile.refetch(); refreshNutrition() }
   return <main className="mx-auto w-full max-w-6xl px-4 pb-12 pt-6 sm:px-7 lg:px-10">
-    <header className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground"><Activity className="size-3.5 text-accent" /> Personal wellbeing</p><h1 className="text-3xl font-semibold tracking-tight sm:text-[2rem]">Fitness</h1><p className="mt-1 text-sm text-muted-foreground">A little more awareness, one day at a time.</p></div>
-      <div className="flex max-w-full overflow-x-auto rounded-xl border border-border/60 bg-card p-1" role="tablist" aria-label="Fitness sections"><button onClick={() => setTab('nutrition')} className={`flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors ${tab === 'nutrition' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} role="tab" aria-selected={tab === 'nutrition'}><Apple className="size-4" /> Nutrition</button><button onClick={() => setTab('workouts')} className={`flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors ${tab === 'workouts' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} role="tab" aria-selected={tab === 'workouts'}><Dumbbell className="size-4" /> Workouts</button></div>
+    <header className="mb-6 flex flex-wrap items-center justify-between gap-4"><h1 className="text-3xl font-semibold tracking-tight sm:text-[2rem]">Fitness</h1>
+      <div className="flex max-w-full overflow-x-auto rounded-xl border border-border/60 bg-card p-1" role="tablist" aria-label={tx(pt, 'Secções de Fitness', 'Fitness sections')}>
+        {([['today', 'Hoje', 'Today', Activity], ['nutrition', 'Alimentação', 'Nutrition', Apple], ['workouts', 'Treinos', 'Workouts', Dumbbell], ['progress', 'Progresso', 'Progress', LineChart]] as const).map(([value, p, e, Icon]) => <button key={value} onClick={() => setTab(value)} className={`flex h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors ${tab === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} role="tab" aria-selected={tab === value}><Icon className="size-4" />{tx(pt, p, e)}</button>)}
+      </div>
     </header>
-    {tab === 'nutrition' ? <div className="space-y-4">
+    {profile.isError && <p role="alert" className="mb-4 rounded-xl bg-destructive/10 p-3 text-sm text-destructive">{tx(pt, 'Não foi possível carregar o perfil Fitness.', 'Could not load the Fitness profile.')}</p>}
+    {tab === 'today' && <TodayPage day={day} setDay={setDay} diary={diary} onOpenFood={() => { setTab('nutrition'); setNutritionSection('diary'); setFoodTrigger(value => value + 1) }} onOpenWorkouts={() => setTab('workouts')} onEditGoals={showGoalSetup} />}
+    {tab === 'progress' && <ProgressPage />}
+    {tab === 'nutrition' && <div className="space-y-4">
       <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-border/60 bg-card p-1" role="tablist" aria-label="Nutrition sections">{([['diary', 'Diary'], ['planner', 'Meal planner'], ['shopping', 'Shopping list']] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={nutritionSection === value} onClick={() => setNutritionSection(value)} className={`min-h-10 shrink-0 rounded-lg px-3 text-sm transition-colors ${nutritionSection === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>)}</div>
-      {nutritionSection === 'diary' && <><DailySummary day={day} data={diary.data} loading={diary.isLoading} onDayChange={setDay} onSaveGoals={value => goals.mutate(value)} />{diary.isError && <p role="status" className="rounded-xl bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">Nutrition summary could not be loaded. Try again.</p>}<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.8fr)]"><MealDiary meals={diary.data?.meals ?? []} onDelete={id => removeMeal.mutate(id)} onRepeat={id => repeatMeal.mutate({ id, day })} onEdit={(id, values) => editMeal.mutate({ id, values })} /><div className="xl:sticky xl:top-20"><FoodLogger recent={recentFoods} favorites={favoriteFoods} favoriteIds={favoriteIds} day={day} onFavoriteChange={(food, value) => favorite.mutate({ food, value })} onAddMeal={(food, type, grams, foodId) => addMeal.mutate({ food, type, grams, foodId })} /></div></div></>}
+      {nutritionSection === 'diary' && <><DailySummary day={day} data={diary.data} loading={diary.isLoading} onDayChange={setDay} onSaveGoals={value => goals.mutate(value)} />{diary.isError && <p role="status" className="rounded-xl bg-destructive/5 px-3 py-2 text-xs text-muted-foreground">{tx(pt, 'Não foi possível carregar o resumo nutricional.', 'Nutrition summary could not be loaded. Try again.')}</p>}<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.8fr)]"><MealDiary meals={diary.data?.meals ?? []} onDelete={id => removeMeal.mutate(id)} onRepeat={id => repeatMeal.mutate({ id, day })} onEdit={(id, values) => editMeal.mutate({ id, values })} /><div className="xl:sticky xl:top-20"><FoodLogger recent={recentFoods} favorites={favoriteFoods} favoriteIds={favoriteIds} day={day} onFavoriteChange={(food, value) => favorite.mutate({ food, value })} onAddMeal={(food, type, grams, foodId) => addMeal.mutate({ food, type, grams, foodId })} openTrigger={foodTrigger} /></div></div></>}
       {nutritionSection === 'planner' && <MealPlans view="planner" onChanged={refreshNutrition} />}
       {nutritionSection === 'shopping' && <MealPlans view="shopping" onChanged={refreshNutrition} />}
-    </div> : <Workouts />}
+    </div>}
+    {tab === 'workouts' && <Workouts />}
+    {profile.data && (!profile.data.onboarding_completed && !profile.data.onboarding_skipped || wizardOpen) && <FitnessOnboarding profile={profile.data} initialStep={wizardStart || profile.data.onboarding_step} onDone={() => void finishWizard()} />}
   </main>
 }

@@ -12,6 +12,7 @@ async function settle(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 }
 async function setTheme(page, theme) {
+  const nutritionSelected = await page.getByRole('tab', { name: 'Nutrition' }).getAttribute('aria-selected').catch(() => null) === 'true'
   const isDark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
   const savedTheme = await page.evaluate(() => localStorage.getItem('theme'))
   let navigated = false
@@ -20,7 +21,7 @@ async function setTheme(page, theme) {
     await page.goto('/settings')
     await page.getByRole('button', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true }).click()
     await page.waitForFunction(value => localStorage.getItem('theme') === value, theme)
-    await page.goto('/fitness')
+    await page.goto(nutritionSelected ? '/fitness?tab=nutrition' : '/fitness')
   }
   await page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, theme === 'dark')
   await page.waitForFunction(dark => getComputedStyle(document.body).backgroundColor === (dark ? 'rgb(21, 21, 23)' : 'rgb(245, 245, 247)'), theme === 'dark')
@@ -65,13 +66,16 @@ try {
   page.on('response', async response => { if (response.url().includes('/api/calendar-events/') && response.status() >= 400) console.error('Calendar request failed', response.status(), await response.text()) })
   await page.addInitScript(() => { localStorage.setItem('language', 'en') })
   const pages = [
+    ['dashboard', '/', null],
     ['notes', '/notes', 'Notes'], ['tasks', '/tasks', 'Tasks'], ['calendar', '/calendar', 'Calendar'],
     ['documents', '/documents', 'Documents'], ['chat', '/lumio', null],
   ]
   for (const [, path, heading] of pages) {
     await page.goto(path)
     if (heading) await page.getByRole('heading', { name: heading, exact: true }).waitFor({ timeout: 10000 })
-    else await page.getByPlaceholder('Type your message...').waitFor({ timeout: 10000 })
+    else if (path === '/lumio') await page.getByPlaceholder('Type your message...').waitFor({ timeout: 10000 })
+    if (path === '/') await page.screenshot({ path: `${output}/lumio-dashboard-1440-light.png`, fullPage: true })
+    if (path === '/notes') await page.screenshot({ path: `${output}/lumio-notes-1440-light.png`, fullPage: true })
   }
 
   await page.goto('/fitness')
@@ -80,6 +84,47 @@ try {
     await page.screenshot({ path: `${output}/fitness-route-failure.png`, fullPage: true })
     throw error
   }
+  await page.screenshot({ path: `${output}/onboarding-01-welcome.png` })
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.screenshot({ path: `${output}/onboarding-02-personal-details.png` })
+  await page.getByLabel('Age').fill('32')
+  await page.getByLabel('Height (cm)').fill('168')
+  await page.getByLabel('Current weight (kg)').fill('72')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.screenshot({ path: `${output}/onboarding-03-goal.png` })
+  await page.getByRole('button', { name: 'Lose weight' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.screenshot({ path: `${output}/onboarding-04-goal-configuration.png` })
+  await page.getByLabel('Target weight (kg)').fill('68')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.screenshot({ path: `${output}/onboarding-05-activity.png` })
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.screenshot({ path: `${output}/onboarding-06-preferences.png` })
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.screenshot({ path: `${output}/onboarding-07-target-preview-empty.png` })
+  await page.getByRole('button', { name: 'Calculate preview' }).click()
+  await page.getByText('Maintenance', { exact: true }).waitFor({ timeout: 10000 })
+  await settle(page)
+  await page.screenshot({ path: `${output}/onboarding-08-target-preview.png` })
+  const onboarding = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Save and continue' }).click()
+  await onboarding.waitFor({ state: 'hidden' })
+  await page.getByRole('heading', { name: 'Fitness', exact: true }).waitFor()
+  await page.screenshot({ path: `${output}/today-1440-light.png` })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: `${output}/today-390x844-light.png` })
+  await page.evaluate(() => { localStorage.setItem('theme', 'dark'); document.documentElement.classList.add('dark') })
+  await page.screenshot({ path: `${output}/today-390x844-dark.png` })
+  await page.evaluate(() => { localStorage.setItem('theme', 'light'); document.documentElement.classList.remove('dark') })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.getByLabel('Weight in kg').fill('71,5')
+  await page.getByRole('button', { name: 'Log', exact: true }).click()
+  await page.getByRole('button', { name: '+250 ml' }).click()
+  await page.screenshot({ path: `${output}/weight-water-1440-light.png` })
+  await page.getByRole('tab', { name: 'Progress' }).click()
+  await page.getByText('Weight', { exact: true }).waitFor()
+  await page.screenshot({ path: `${output}/progress-1440-light.png` })
+  await page.getByRole('tab', { name: 'Nutrition' }).click()
   await page.getByRole('button', { name: 'Add food' }).click()
   await page.getByRole('button', { name: 'Create custom food' }).click()
   await page.getByLabel('Food name').fill('Review oats')
@@ -119,6 +164,7 @@ try {
   assert.match(await page.getByRole('dialog').getByRole('textbox').inputValue(), /Planned oats — 60 g/)
   await page.screenshot({ path: `${output}/shopping-list-note-1440-light.png` })
   await page.goto('/fitness')
+  await page.getByRole('tab', { name: 'Nutrition' }).click()
   await page.getByRole('tab', { name: 'Meal planner' }).click()
   await page.getByRole('heading', { name: 'Meal plans' }).waitFor()
   const plannedQuantity = page.getByLabel('Planned oats planned grams')
@@ -332,7 +378,7 @@ try {
   for (const [name, path, heading] of pages) {
     await page.goto(path)
     if (heading) await page.getByRole('heading', { name: heading, exact: true }).waitFor({ timeout: 10000 })
-    else await page.getByPlaceholder('Type your message...').waitFor({ timeout: 10000 })
+    else if (path === '/lumio') await page.getByPlaceholder('Type your message...').waitFor({ timeout: 10000 })
     assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= window.innerWidth), `${name} overflows mobile viewport`)
   }
   assert.deepEqual(errors, [])

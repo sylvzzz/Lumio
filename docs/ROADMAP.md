@@ -2,57 +2,57 @@
 
 ## Fitness quality milestone checklist
 
-Branch `feature/fitness-nutrition`, baseline `cb0eedc`. Keep this checklist current as each phase is verified.
+Branch `feature/fitness-nutrition`, implementation baseline `f0cfb3d`. Keep remaining phases active after this user-experience milestone.
 
-- [ ] Phase 0: finish browser verification; migration, ACL/RLS and authenticated API checks are complete, but browser tests remain blocked by missing Playwright package access.
+- [x] Phase 0: apply additive migrations through 014 on the persistent development database; verify least-privilege app grants, RLS, original endpoints and Fitness routes.
 - [ ] Phase 1: document Lumio's visual tokens/components and align Fitness across themes and viewports.
-- [ ] Phase 2: provide clear Today, Nutrition, Workouts and Progress destinations with explicit loading, empty and error states.
-- [ ] Phase 3: build resumable, optional, localized onboarding with no arbitrary targets.
-- [ ] Phase 4: add deterministic, sourced and safeguarded nutrition calculations and editable, history-preserving goals.
+- [x] Phase 2: provide Today, Nutrition, Workouts and Progress destinations with explicit loading, empty and error states.
+- [x] Phase 3: build resumable, optional, localized onboarding with no arbitrary targets.
+- [ ] Phase 4: connect deterministic targets to editable goals and preserve target history/manual choices.
 - [ ] Phase 5: add optional trend-based proposals with minimum data rules and explicit approval.
-- [ ] Phase 6: make Today useful for meals, macros, weight, workouts and water, including first-use guidance.
-- [ ] Phase 7: add compact, hideable Fitness information to the main dashboard without sensitive-data exposure.
+- [ ] Phase 6: make Today useful for meals, macros, weight, workouts and water, including planned meals and first-use guidance.
+- [x] Phase 7: add compact, hideable Fitness information to the main dashboard without sensitive-data exposure.
 - [ ] Phase 8: verify legitimate food sources, search relevance, serving integrity, attribution and provider failure behavior.
 - [ ] Phase 9: complete fast diary logging, quantity handling, editing, duplication, favorites, recipes and custom foods.
 - [ ] Phase 10: complete meal-plan editing and shopping-list lifecycle while keeping planned and consumed food distinct.
 - [ ] Phase 11: provide a large, licensed, searchable exercise catalogue plus user-created exercises.
 - [ ] Phase 12: complete persistent, touch-friendly workouts, set types, rest, performance and session summaries.
 - [ ] Phase 13: complete reusable multi-week training programs and safe Calendar scheduling/editing.
-- [ ] Phase 14: add persisted weight/nutrition/training progress views without fabricated data.
+- [ ] Phase 14: add persisted weight/nutrition/training progress views without fabricated data; remaining work includes exercise progression and full period verification.
 - [ ] Phase 15: add optional, safe and disableable motivational feedback.
 - [ ] Phase 16: extend the existing assistant/GenUI through bounded authoritative tools and existing approval rules.
 - [ ] Phase 17: review Bencho/BoardUI licensing and compatibility; use only components that fit Lumio.
 - [ ] Phase 18: refine accessible microinteractions with reduced-motion support.
 - [ ] Phase 19: complete PT-PT and English coverage without mixed-language views.
-- [ ] Phase 20: run new/existing-user browser journeys, failure cases, localization, themes and required viewports.
-- [ ] Phase 21: run required suites/builds, collect review screenshots, commit verified slices locally and produce the acceptance matrix.
+- [ ] Phase 20: complete existing-user, PT-PT and all required viewport/theme browser journeys; new-user English flow is verified.
+- [ ] Phase 21: complete final full-suite verification and local milestone commits; screenshots are captured.
 
 ### Acceptance matrix — current
 
 | Phase | Current classification | Evidence / remaining acceptance gap |
 |---|---|---|
-| 0 | Implemented and verified, except browser verification | Persistent migrations/ACL/RLS and authenticated endpoints verified; browser package unavailable. |
-| 1 | Partially implemented | Shared tokens audited and Fitness width/accent aligned; full theme, component, motion and screenshot audit remains. |
-| 2 | Partially implemented | Existing Nutrition/Workout navigation remains; Today/Progress and hierarchy redesign remain. |
-| 3 | Not implemented | No resumable Fitness onboarding. |
-| 4 | Partially implemented | Deterministic preview endpoint, input eligibility and manual targets exist; no UI consumes the preview, and goal history/recalculation/provenance remain. New accounts have no invented targets. |
+| 0 | Implemented and verified | Persistent startup applied migration 014; app role is non-superuser with no database/schema CREATE; all new tables have RLS. Two synthetic HTTPS accounts verified all four original endpoints, new goal preview/weight/water and cross-account isolation; test accounts were removed. |
+| 1 | Partially implemented | Shared Lumio tokens, dashboard and Notes were compared; Fitness uses shared surfaces, typography and controls and has responsive light/dark screenshots. Full side-by-side audit across all named Lumio pages and motion/focus states remains. |
+| 2 | Implemented and verified | Today/Nutrition/Workouts/Progress navigation, Today default, food logging and Progress period controls passed the synthetic browser journey. |
+| 3 | Implemented and verified | Seven-step optional wizard persists profile/step, supports back/skip/resume, shows deterministic preview, accepts or skips targets, and saves initial weight; browser screenshots cover each step. |
+| 4 | Partially implemented | Mifflin–St Jeor preview is connected, conservative guards and timelines are present, manual targets can be edited and goal history is shown. Separate direct age/height/activity editing, full restore-calculated flow and review UX for every manual override remain. |
 | 5 | Not implemented | No trend proposal service or explicit approval UI. |
-| 6 | Partially implemented | Diary totals and target entry exist; weight, water, planned-workout summary and first-use guidance remain. |
-| 7 | Partially implemented | Hideable, localized compact dashboard summary ships; browser validation remains. |
+| 6 | Partially implemented | Today has calorie ring/macros, day navigation, weight, water, planned workout and quick actions. Planned meal summary and compact empty-state guidance remain. |
+| 7 | Implemented and verified | Main Dashboard has hideable calorie/protein, latest weight, same-day workout and food shortcut; Dashboard/Notes comparison screenshots captured. |
 | 8 | Partially implemented | Open Food Facts and optional USDA providers exist; local generic catalogue, broad live coverage and provider resilience remain unverified. |
 | 9 | Partially implemented | Diary editing, repeat, favorites and custom foods exist; recipes, portions/units and complete workflow remain. |
 | 10 | Partially implemented | Plans and persistent shopping lists exist; full date movement, replacement/reorder and UX completeness remain. |
 | 11 | Partially implemented | Searchable catalogue/custom exercises exist; substantial licensed 500+ catalogue is not present. |
 | 12 | Partially implemented | Persisted active workouts, sets and rest timer exist; complete set types, one-hand UX and summaries remain. |
 | 13 | Partially implemented | Programs and Calendar links exist; full progression/editor and user journey remain. |
-| 14 | Not implemented | No persisted weight history or requested progress charts. |
+| 14 | Partially implemented | Persistent editable weight/water APIs, no-fabrication weight/calorie/macro/workout count/volume charts, period selector and goal history are implemented. Exercise progression and complete all-history data review remain. |
 | 15 | Not implemented | No optional motivational features. |
 | 16 | Partially implemented | Existing assistant and approval tools cover several Fitness resources; required breadth and live provider UX remain. |
 | 17 | Not implemented | Bencho/BoardUI licensing and compatibility review not completed. |
 | 18 | Partially implemented | Existing reduced-motion support and some Fitness transitions exist; complete accessibility/motion review remains. |
-| 19 | Partially implemented | Shared Lumio UI localization exists; Fitness screens still contain mixed/English-only content. |
-| 20 | Blocked | Playwright dependency cannot be installed from available npm cache; no browser journeys/screenshots claimed. |
-| 21 | Partially implemented | Full PostgreSQL/API suite (38 pass, 2 optional skips), frontend build/lint and runtime HTTPS checks pass; browser/screenshot/live AI checks remain. |
+| 19 | Partially implemented | New onboarding/Today/Progress/dashboard surfaces are PT-PT/English aware; older Nutrition/Workout labels still include English-only strings and complete switched-language journey remains. |
+| 20 | Partially implemented | Existing Playwright + Chromium were reused; temporary `libnspr4`/`libnss3` files under `/tmp` enabled browser launch. New-account flow, screenshots and responsive checks pass; existing-user and full PT-PT journeys remain. |
+| 21 | Implemented and verified for this milestone | PostgreSQL/API suite (38 tests, 1 live-provider test skipped), browser journeys, frontend build/lint and live HTTPS endpoint/privilege checks pass. A configured live AI provider is unavailable. Screenshots are in `/tmp/lumio-fitness-review/user-experience-20261223`. |
 
 ### Milestone findings and completed work
 
@@ -165,6 +165,18 @@ Nutrio's useful references include Open Food Facts search and attribution, servi
 - [x] Extend the assistant approval card with a localized shopping-list action editor and deterministic ingredient preview; scripted confirmation creates the persistent list and optional linked Note through the existing approval transaction. Full PostgreSQL/API/browser suite: 29 tests passed, 1 live-provider test skipped. Frontend lint and production build passed.
 - [x] Verify concurrent bulk confirmations under PostgreSQL locking and Lisbon DST gap/fold/local-time behavior with deterministic service/API tests.
 - [ ] Expand browser coverage across user timezones. The requested timezone is carried by the browser/chat request and is not stored as a profile setting.
+
+### 2026-12-23 first-user milestone verification
+
+- [x] Created and verified `/tmp/lumio-fitness-backup/pre-user-experience-20261223.dump` (119,230 bytes; SHA-256 `5823dd97694f6302b4def1fd85b54aadcc7d30993275c4a1e01c552219b0ddc2`; `pg_restore -l` succeeded) before modifying the persistent database.
+- [x] Existing Compose startup applied migrations through 014 twice without resetting the database or removing volumes. Verified app role `sylvzzz` is non-superuser, has no database/role creation or public schema CREATE, and has table-scoped CRUD on RLS-enabled Fitness tables.
+- [x] Authenticated two disposable synthetic accounts through `https://localhost`; the four original routes and new Fitness/profile/progress/goal-preview/weight/water routes returned 200. Cross-account weight and water isolation passed. Both accounts were removed with their owned rows.
+- [x] Restored Chromium by extracting only `libnspr4` and `libnss3` under `/tmp/lumio-browser-libs`; no package or dependency was added to the repo or installed system-wide.
+- [x] Added optional resumable onboarding, deterministic target preview, no-target completion, goal edit/history, Today, persistent weight/water, Progress charts, Dashboard summary and targetless assistant nutrition summaries.
+- [x] Ran the full PostgreSQL/API and browser suite against the disposable test database after the final UI changes: 38 tests passed, with 1 live-provider test skipped because no valid AI provider credential is available. The browser journey covers new-user onboarding through workout scheduling/completion, foods, shopping, weight/water, Progress, Dashboard and Notes comparison.
+- [x] Rebuilt the frontend and restarted the existing Compose dependencies without removing volumes; the application is serving the updated bundle at `https://localhost/` (HTTP 200).
+
+Screenshots are stored under `/tmp/lumio-fitness-review/user-experience-20261223`.
 
 ### Decisions and limits
 

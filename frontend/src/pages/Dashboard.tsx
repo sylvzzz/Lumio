@@ -22,6 +22,7 @@ export function Dashboard() {
   const [fitnessHidden, setFitnessHidden] = useState(() => localStorage.getItem('lumio-dashboard-fitness-hidden') === 'true')
   const fitnessDay = localDay()
   const fitness = useQuery({ queryKey: ['fitness', 'day', fitnessDay], queryFn: () => api.fitness.day(fitnessDay), enabled: !fitnessHidden, staleTime: 60_000 })
+  const fitnessWeight = useQuery({ queryKey: ['fitness', 'weights'], queryFn: () => api.fitness.weightEntries(), enabled: !fitnessHidden, staleTime: 60_000 })
 
   const hideFitness = () => {
     localStorage.setItem('lumio-dashboard-fitness-hidden', 'true')
@@ -190,8 +191,11 @@ export function Dashboard() {
               {fitness.data.totals.calories.toLocaleString(locale)} kcal {lang === 'pt' ? 'registadas' : 'logged'}
               {fitness.data.goals.calories !== null && ` · ${fitness.data.goals.calories.toLocaleString(locale)} kcal ${lang === 'pt' ? 'objetivo' : 'target'}`}
               {fitness.data.goals.protein_g !== null && ` · ${Math.round(fitness.data.totals.protein_g)} / ${fitness.data.goals.protein_g} g ${lang === 'pt' ? 'proteína' : 'protein'}`}
+            {fitnessWeight.data?.[0] && ` · ${lang === 'pt' ? 'Peso' : 'Weight'} ${Number(fitnessWeight.data[0].weight_kg).toLocaleString(locale)} kg`}
+            {todayEvents.find(event => event.training_session_id) && ` · ${lang === 'pt' ? 'Treino' : 'Workout'}: ${todayEvents.find(event => event.training_session_id)?.title}`}
             </p>}
           </div>
+          <Link to="/fitness?tab=nutrition" className="min-h-10 rounded-lg border border-border px-3 py-2 text-xs font-medium hover:bg-muted">{lang === 'pt' ? 'Registar alimentação' : 'Log food'}</Link>
           <Link to="/fitness" className="min-h-10 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-accent-foreground hover:opacity-90">{lang === 'pt' ? 'Abrir Fitness' : 'Open Fitness'}</Link>
           <button aria-label={lang === 'pt' ? 'Ocultar resumo Fitness' : 'Hide Fitness summary'} onClick={hideFitness} className="grid size-10 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><EyeOff className="size-4" /></button>
         </div>
