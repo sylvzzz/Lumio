@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { CheckSquare, Plus, Trash2, CheckCircle2, Pencil } from 'lucide-react'
 import { useTasks } from '@/hooks/use-tasks'
@@ -23,6 +23,7 @@ export function Tasks() {
   const queryClient = useQueryClient()
   const [filter, setFilter] = useState<Filter>('all')
   const [input, setInput] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
   const [adding, setAdding] = useState(false)
   const [params, setParams] = useSearchParams()
   const target = params.get('entity')
@@ -34,6 +35,11 @@ export function Tasks() {
     const task = tasks?.find(t => t.id === target)
     if (task) { setFilter('all'); openTask(task); setParams({}, { replace: true }) }
   }, [target, tasks, setParams])
+  useEffect(() => {
+    if (params.get('action') !== 'create') return
+    inputRef.current?.focus()
+    setParams({}, { replace: true })
+  }, [params, setParams])
   async function saveTask() {
     if (!editing || !draft.title?.trim() || saving) return
     setSaving(true)
@@ -164,6 +170,7 @@ export function Tasks() {
           <div className="p-4 sm:p-6 pb-4">
             <div className="flex items-center gap-2">
               <input
+                ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}

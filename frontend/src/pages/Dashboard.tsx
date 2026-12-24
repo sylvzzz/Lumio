@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { BicepsFlexed, Calendar, CheckSquare, FileText, StickyNote, Utensils, X } from 'lucide-react'
 import { api, type CalendarEvent, type Task, type Note, type Document, type FitnessDay } from '@/lib/api'
 import { Link } from 'react-router-dom'
-import { useT, useLang } from '@/hooks/useUser'
+import { useT, useLang, useUser } from '@/hooks/useUser'
 import { localeOf, weekdayShorts } from '@/i18n'
 
 const localDay = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
@@ -49,6 +49,7 @@ function WaterGlass({ amount, target }: { amount: number; target: number | null 
 export function Dashboard() {
   const t = useT()
   const lang = useLang()
+  const { user } = useUser()
   const locale = localeOf(lang)
   const weekDays = weekdayShorts(lang)
 
@@ -139,15 +140,27 @@ export function Dashboard() {
   const overdueTaskCount = tasks.filter(task => !task.done && task.due_date && task.due_date < fitnessDay).length
   const soon = new Date(); soon.setDate(soon.getDate() + 2)
   const upcomingDeadline = tasks.filter(task => !task.done && task.due_date && task.due_date >= fitnessDay && task.due_date <= localDayKey(soon)).sort((a, b) => a.due_date!.localeCompare(b.due_date!))[0]
-  const nextWorkout = events.filter(event => (event.training_session_id || event.workout_session_id) && new Date(event.start_time).getTime() >= Date.now()).sort((a, b) => a.start_time.localeCompare(b.start_time))[0]
   const futureEvents = events.filter(event => new Date(event.end_time).getTime() > Date.now()).sort((a, b) => a.start_time.localeCompare(b.start_time))
+  const weekAhead = new Date(today)
+  weekAhead.setDate(weekAhead.getDate() + ((7 - weekAhead.getDay()) % 7))
+  weekAhead.setHours(23, 59, 59, 999)
+  const nextCalendarEvent = futureEvents.find(event => new Date(event.start_time).getTime() >= Date.now() && new Date(event.start_time) <= weekAhead)
+  const nextEventDay = nextCalendarEvent && (new Date(nextCalendarEvent.start_time).toDateString() === today.toDateString() ? (lang === 'pt' ? 'Hoje' : 'Today') : new Date(nextCalendarEvent.start_time).toLocaleDateString(locale, { weekday: 'long' }))
+  const namePrefix = user.name ? `${user.name}, ` : ''
+  const nameSuffix = user.name ? `, ${user.name}` : ''
   const calendarConflict = futureEvents.find((event, index) => futureEvents.slice(index + 1).some(other => new Date(event.start_time) < new Date(other.end_time) && new Date(other.start_time) < new Date(event.end_time)))
+  const taskSuggestion = overdueTaskCount > 0
+    ? (lang === 'pt' ? `${overdueTaskCount} ${overdueTaskCount === 1 ? 'tarefa está' : 'tarefas estão'} atrasadas.` : `${overdueTaskCount} ${overdueTaskCount === 1 ? 'task is' : 'tasks are'} overdue.`)
+    : upcomingDeadline
+      ? (lang === 'pt' ? `Prazo próximo · ${upcomingDeadline.title}` : `Upcoming deadline · ${upcomingDeadline.title}`)
+      : pendingTasks[0]
+        ? (lang === 'pt' ? `Continua com a tarefa “${pendingTasks[0].title}”.` : `Pick up the task “${pendingTasks[0].title}”.`)
+        : (lang === 'pt' ? 'Adiciona uma tarefa para organizar o teu dia.' : 'Add a task to organize your day.')
   const insights = [
-    calendarConflict && { id: `conflict-${calendarConflict.id}`, text: lang === 'pt' ? `Conflito no calendário · ${calendarConflict.title}` : `Calendar conflict · ${calendarConflict.title}`, href: '/calendar' },
-    overdueTaskCount > 0 && { id: `overdue-${fitnessDay}`, text: lang === 'pt' ? `${overdueTaskCount} ${overdueTaskCount === 1 ? 'tarefa está' : 'tarefas estão'} atrasadas.` : `${overdueTaskCount} ${overdueTaskCount === 1 ? 'task is' : 'tasks are'} overdue.`, href: '/tasks' },
-    upcomingDeadline && { id: `deadline-${upcomingDeadline.id}`, text: lang === 'pt' ? `Prazo próximo · ${upcomingDeadline.title}` : `Upcoming deadline · ${upcomingDeadline.title}`, href: '/tasks' },
-    nextWorkout && { id: `workout-${nextWorkout.id}`, text: `${lang === 'pt' ? 'Próximo treino' : 'Next workout'} · ${nextWorkout.title} · ${formatTime(nextWorkout.start_time)}`, href: '/calendar' },
-  ].filter((item): item is { id: string; text: string; href: string } => !!item && !dismissedInsights.includes(item.id)).slice(0, 3)
+    { id: `calendar-${fitnessDay}`, text: calendarConflict ? (lang === 'pt' ? `Conflito no calendário · ${calendarConflict.title}` : `Calendar conflict · ${calendarConflict.title}`) : nextCalendarEvent ? (lang === 'pt' ? `${nextEventDay} às ${formatTime(nextCalendarEvent.start_time)} tens ${nextCalendarEvent.title}${nameSuffix}.` : `${nextEventDay} at ${formatTime(nextCalendarEvent.start_time)} you have ${nextCalendarEvent.title}${nameSuffix}.`) : (lang === 'pt' ? 'Consulta o calendário para planear a tua semana.' : 'Check your calendar to plan the week.'), href: '/calendar' },
+    { id: `water-${fitnessDay}`, text: water.data ? water.data.target_ml ? (lang === 'pt' ? `${namePrefix}bebeste ${water.data.total_ml.toLocaleString(locale)} ml de ${water.data.target_ml.toLocaleString(locale)} ml de água.` : `${namePrefix}you’ve had ${water.data.total_ml.toLocaleString(locale)} ml of your ${water.data.target_ml.toLocaleString(locale)} ml water goal.`) : (lang === 'pt' ? `Já registaste ${water.data.total_ml.toLocaleString(locale)} ml de água hoje.` : `You’ve logged ${water.data.total_ml.toLocaleString(locale)} ml of water today.`) : (lang === 'pt' ? 'Regista a água que beberes para acompanhares o dia.' : 'Log water as you drink to keep track today.'), href: '/fitness?tab=today' },
+    { id: `tasks-${fitnessDay}`, text: taskSuggestion, href: '/tasks' },
+  ].filter(item => !dismissedInsights.includes(item.id))
   const dismissInsight = (id: string) => {
     const updated = [...dismissedInsights, id]
     localStorage.setItem('lumio-dashboard-dismissed-insights', JSON.stringify(updated))
@@ -240,6 +253,7 @@ export function Dashboard() {
               <div className="text-center py-6">
                 <CheckSquare className="w-7 h-7 text-muted-foreground/50 mx-auto mb-1" />
                 <p className="text-xs text-muted-foreground">{t.noPendingTasks}</p>
+                <Link to="/tasks?action=create" className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Adicionar tarefa' : 'Add task'}</Link>
               </div>
             ) : (
               pendingTasks.map((task) => (
@@ -260,22 +274,22 @@ export function Dashboard() {
           {!fitnessWidgetsHidden.includes('nutrition') && <article className="min-w-0 rounded-xl border border-border/50 p-3 transition-colors hover:bg-muted/40"><Link to="/fitness?tab=nutrition" className="flex items-center gap-2"><Utensils className="size-4 text-accent" /><span className="text-xs font-medium">{lang === 'pt' ? 'Alimentação' : 'Nutrition'}</span></Link>{fitness.isLoading ? <p className="mt-3 text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : fitness.data ? <><div className="mt-3 flex items-center gap-3"><NutritionPlate day={fitness.data} goal={fitness.data.goals.calories} /><div className="min-w-0"><p className="text-lg font-semibold tabular-nums">{Math.round(fitness.data.totals.calories).toLocaleString(locale)} <span className="text-xs font-normal text-muted-foreground">/ {fitness.data.goals.calories?.toLocaleString(locale) ?? '—'} kcal</span></p>{fitness.data.goals.calories == null && <p className="text-[11px] text-muted-foreground">{lang === 'pt' ? 'Sem objetivo diário' : 'No daily goal'}</p>}</div></div><Link to="/fitness?tab=nutrition&action=log-food" className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Registar alimento' : 'Log food'}</Link></> : <p className="mt-3 text-xs text-muted-foreground">{lang === 'pt' ? 'Não foi possível carregar.' : 'Could not load nutrition.'}</p>}</article>}
           {!fitnessWidgetsHidden.includes('water') && <article className="min-w-0 rounded-xl border border-border/50 p-3 transition-colors hover:bg-muted/40"><Link to="/fitness?tab=today" className="flex items-center gap-2"><span className="text-xs font-medium">{lang === 'pt' ? 'Água' : 'Water'}</span></Link><div className="mt-3 flex items-center gap-3"><WaterGlass amount={water.data?.total_ml ?? 0} target={water.data?.target_ml ?? null} /><div className="min-w-0"><p className="text-lg font-semibold tabular-nums">{(water.data?.total_ml ?? 0).toLocaleString(locale)} <span className="text-xs font-normal text-muted-foreground">ml</span></p>{water.data?.target_ml != null && <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'Meta' : 'Goal'} · {water.data.target_ml.toLocaleString(locale)} ml</p>}</div></div><button disabled={quickWater.isPending} onClick={() => quickWater.mutate()} className="mt-3 min-h-9 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted disabled:opacity-50">+250 ml</button>{quickWater.isError && <p role="alert" className="mt-1 text-xs text-destructive">{lang === 'pt' ? 'Não foi possível registar.' : 'Could not log water.'}</p>}</article>}
           {!fitnessWidgetsHidden.includes('weight') && <article className="min-w-0 rounded-xl border border-border/50 p-3 transition-colors hover:bg-muted/40"><Link to="/fitness?tab=progress" className="text-xs font-medium">{lang === 'pt' ? 'Peso e progresso' : 'Weight & progress'}</Link><p className="mt-3 text-3xl font-semibold tracking-tight tabular-nums">{fitnessWeight.data?.[0] ? `${Number(fitnessWeight.data[0].weight_kg).toLocaleString(locale)} kg` : '—'}</p><p className="mt-1 min-h-5 text-xs text-muted-foreground">{fitnessWeight.data?.[0] && fitnessProfile.data?.target_weight_kg != null ? `${Math.abs(Number(fitnessWeight.data[0].weight_kg) - fitnessProfile.data.target_weight_kg).toLocaleString(locale)} kg ${lang === 'pt' ? 'para a meta' : 'to goal'}` : lang === 'pt' ? 'Ainda sem meta de peso' : 'No weight goal yet'}</p><Link to="/fitness?tab=today&action=log-weight" className="mt-3 inline-flex min-h-9 items-center rounded-lg border border-border px-3 text-xs font-medium">{lang === 'pt' ? 'Registar peso' : 'Log weight'}</Link></article>}
-          {!fitnessWidgetsHidden.includes('workout') && <article className="min-w-0 rounded-xl border border-border/50 p-3 transition-colors hover:bg-muted/40"><Link to="/fitness?tab=workouts" className="text-xs font-medium">{lang === 'pt' ? 'Treino de hoje' : "Today's workout"}</Link><div className="mt-2 flex min-h-20 items-center gap-2"><span role="img" aria-label={lang === 'pt' ? 'Braço contraído' : 'Flexed biceps'} className="fitness-flexed-arm grid size-[4.5rem] shrink-0 place-items-center"><BicepsFlexed aria-hidden="true" className="size-16 text-accent" strokeWidth={2.15} /></span>{workoutCompletedToday ? <p role="status" className="rounded-lg bg-emerald-500/10 px-3 py-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400">{lang === 'pt' ? 'Treino completo!' : 'Workout complete!'}</p> : activeWorkout.data ? <Link to="/fitness?tab=workouts" className="min-h-10 rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Retomar treino' : 'Resume workout'}</Link> : <Link to="/fitness?tab=workouts" className="min-h-10 rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Registar treino' : 'Log workout'}</Link>}</div></article>}
+          {!fitnessWidgetsHidden.includes('workout') && <article className="min-w-0 rounded-xl border border-border/50 p-3 transition-colors hover:bg-muted/40"><Link to="/fitness?tab=workouts" className="text-xs font-medium">{lang === 'pt' ? 'Treino de hoje' : "Today's workout"}</Link><div className="mt-2 flex min-h-20 flex-nowrap items-center gap-2"><span role="img" aria-label={lang === 'pt' ? 'Braço contraído' : 'Flexed biceps'} className="fitness-flexed-arm grid size-[4.5rem] shrink-0 place-items-center"><BicepsFlexed aria-hidden="true" className="size-16 text-accent" strokeWidth={2.15} /></span>{workoutCompletedToday ? <p role="status" className="min-w-0 rounded-lg bg-emerald-500/10 px-3 py-2 text-sm font-semibold text-emerald-700 dark:text-emerald-400">{lang === 'pt' ? 'Treino completo!' : 'Workout complete!'}</p> : activeWorkout.data ? <Link to="/fitness?tab=workouts" className="inline-flex min-h-10 shrink-0 items-center rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Retomar treino' : 'Resume workout'}</Link> : <Link to="/fitness?tab=workouts" className="inline-flex min-h-10 shrink-0 items-center rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Registar treino' : 'Log workout'}</Link>}</div></article>}
         </div>}
       </motion.section>}
       {fitnessHidden && <button onClick={showFitness} className="mt-3 min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{lang === 'pt' ? 'Mostrar resumo Fitness' : 'Show Fitness summary'}</button>}
 
-      {insights.length > 0 && <section aria-label={lang === 'pt' ? 'Para ti' : 'For you'} className="mt-4 rounded-2xl border border-border/50 bg-card px-4 py-3">
-        <h2 className="text-sm font-medium">{lang === 'pt' ? 'Para ti' : 'For you'}</h2>
-        <ul className="mt-2 divide-y divide-border/50">
-          {insights.map(insight => <li key={insight.id} className="flex min-h-11 items-center gap-3 py-2 text-sm">
-            <Link className="min-w-0 flex-1 text-foreground hover:text-accent" to={insight.href}>{insight.text}</Link>
-            <button type="button" className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={lang === 'pt' ? 'Dispensar sugestão' : 'Dismiss insight'} onClick={() => dismissInsight(insight.id)}><X className="size-4" /></button>
-          </li>)}
-        </ul>
-      </section>}
+      <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <section aria-label={lang === 'pt' ? 'Para ti' : 'For you'} className="min-w-0 overflow-hidden rounded-2xl border border-accent/25 bg-accent/[0.04]">
+          <div className="flex min-h-12 items-center border-b border-accent/15 px-3"><h2 className="text-sm font-medium text-accent">{lang === 'pt' ? 'Para ti' : 'For you'}</h2></div>
+          <ul className="divide-y divide-border/50 px-3">
+            {insights.map(insight => <li key={insight.id} className="flex min-h-11 items-center gap-2 py-1.5 text-sm">
+              <Link className="min-w-0 flex-1 text-foreground hover:text-accent" to={insight.href}>{insight.text}</Link>
+              <button type="button" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={lang === 'pt' ? 'Dispensar sugestão' : 'Dismiss insight'} onClick={() => dismissInsight(insight.id)}><X className="size-4" /></button>
+            </li>)}
+          </ul>
+        </section>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -296,6 +310,7 @@ export function Dashboard() {
               <div className="text-center py-5">
                 <StickyNote className="w-7 h-7 text-muted-foreground/50 mx-auto mb-1" />
                 <p className="text-xs text-muted-foreground">{t.noNotes}</p>
+                <Link to="/notes?action=create" className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Adicionar nota' : 'Add note'}</Link>
               </div>
             ) : (
               recentNotes.map((note) => (
@@ -329,6 +344,7 @@ export function Dashboard() {
               <div className="text-center py-5">
                 <FileText className="w-7 h-7 text-muted-foreground/50 mx-auto mb-1" />
                 <p className="text-xs text-muted-foreground">{t.noDocuments}</p>
+                <Link to="/documents" className="mt-3 inline-flex min-h-9 items-center rounded-lg bg-accent px-3 text-xs font-medium text-accent-foreground">{lang === 'pt' ? 'Enviar ficheiro' : 'Upload file'}</Link>
               </div>
             ) : (
               recentDocs.map((doc) => (

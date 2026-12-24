@@ -35,6 +35,12 @@ export function Notes() {
     setDialogOpen(true)
   }, [])
 
+  useEffect(() => {
+    if (params.get('action') !== 'create') return
+    createNote()
+    setParams({}, { replace: true })
+  }, [params, createNote, setParams])
+
   const closeDialog = useCallback(() => {
     setDialogOpen(false)
     setSelectedNote(null)
