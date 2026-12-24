@@ -1,0 +1,4 @@
+FoodData Central SR Legacy data (April 2018)
+Source: USDA Agricultural Research Service, https://fdc.nal.usda.gov/download-datasets/
+USDA FoodData Central data is made available in the public domain (CC0 1.0).
+This catalogue stores the SR Legacy food descriptions, selected nutrient values, and USDA-provided portions. Values are retained as published; the source dataset is older and may not represent every current product or preparation.

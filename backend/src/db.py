@@ -654,6 +654,35 @@ class DB:
     def set_fitness_food_favorite(self, food_id: str, favorite: bool) -> dict | None:
         return self.fetch_one("UPDATE fitness_foods SET favorite=%s,updated_at=NOW() WHERE id=%s RETURNING id,source,source_id,name,serving_size,calories,protein_g,carbs_g,fat_g,favorite", [favorite,food_id])
 
+    def list_fitness_recipes(self) -> list[dict]:
+        rows = self.fetch_all("SELECT id,name,servings,instructions,created_at,updated_at FROM fitness_recipes ORDER BY updated_at DESC,id")
+        for recipe in rows:
+            recipe["items"] = self.fetch_all("SELECT id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,position FROM fitness_recipe_items WHERE recipe_id=%s ORDER BY position,id", [recipe["id"]])
+        return rows
+
+    def fitness_recipe(self, recipe_id: str, lock: bool = False) -> dict | None:
+        recipe = self.fetch_one("SELECT id,name,servings,instructions,created_at,updated_at FROM fitness_recipes WHERE id=%s" + (" FOR UPDATE" if lock else ""), [recipe_id])
+        if recipe:
+            recipe["items"] = self.fetch_all("SELECT id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,position FROM fitness_recipe_items WHERE recipe_id=%s ORDER BY position,id", [recipe_id])
+        return recipe
+
+    def save_fitness_recipe(self, recipe: dict, recipe_id: str | None = None) -> dict | None:
+        if recipe_id:
+            saved = self.fetch_one("UPDATE fitness_recipes SET name=%s,servings=%s,instructions=%s,updated_at=NOW() WHERE id=%s RETURNING id", [recipe["name"],recipe["servings"],recipe["instructions"],recipe_id])
+            if not saved:
+                return None
+            recipe_id = saved["id"]
+            self.execute("DELETE FROM fitness_recipe_items WHERE recipe_id=%s", [recipe_id])
+        else:
+            recipe_id = self.fetch_one("INSERT INTO fitness_recipes(user_id,name,servings,instructions) VALUES(%s,%s,%s,%s) RETURNING id", [self.user_id,recipe["name"],recipe["servings"],recipe["instructions"]])["id"]
+        for position, item in enumerate(recipe["items"]):
+            nutrients = item["nutrients_per_100g"]
+            self.execute("INSERT INTO fitness_recipe_items(user_id,recipe_id,food_id,food_name,source,source_id,quantity_g,calories_per_100g,protein_per_100g,carbs_per_100g,fat_per_100g,position) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [self.user_id,recipe_id,item.get("food_id"),item["food_name"],item["source"],item.get("source_id"),item["quantity_g"],nutrients["calories"],nutrients["protein_g"],nutrients["carbs_g"],nutrients["fat_g"],position])
+        return self.fitness_recipe(recipe_id)
+
+    def delete_fitness_recipe(self, recipe_id: str) -> None:
+        self.execute("DELETE FROM fitness_recipes WHERE id=%s", [recipe_id])
+
     def list_workouts(self) -> list[dict]:
         return self.fetch_all("SELECT id,title,started_at,ended_at,notes FROM workout_sessions ORDER BY started_at DESC LIMIT 50")
 

@@ -182,6 +182,37 @@ class RepeatMealInput(BaseModel):
     meal_type: str | None = Field(default=None, pattern=r"^(breakfast|lunch|dinner|snack)$")
 
 
+class RecipeIngredientInput(BaseModel):
+    food_name: str = Field(min_length=1, max_length=200)
+    quantity_g: float = Field(gt=0, le=20000)
+    source: str = Field(pattern=r"^(manual|open_food_facts|usda_fdc)$")
+    source_id: str | None = Field(default=None, max_length=80)
+    food_id: UUID | None = None
+    nutrients_per_100g: dict[str, float]
+
+    @model_validator(mode="after")
+    def valid_nutrients(self):
+        allowed = {"calories", "protein_g", "carbs_g", "fat_g"}
+        if set(self.nutrients_per_100g) != allowed or any(not math.isfinite(value) or value < 0 or value > (1000 if key == "calories" else 100) for key, value in self.nutrients_per_100g.items()):
+            raise ValueError("Invalid recipe ingredient nutrients")
+        if self.nutrients_per_100g["protein_g"] + self.nutrients_per_100g["carbs_g"] + self.nutrients_per_100g["fat_g"] > 110:
+            raise ValueError("Recipe ingredient nutrients are inconsistent")
+        return self
+
+
+class FitnessRecipeInput(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    servings: int = Field(ge=1, le=100)
+    instructions: str = Field(default="", max_length=10000)
+    items: list[RecipeIngredientInput] = Field(min_length=1, max_length=100)
+
+
+class FitnessRecipeLogInput(BaseModel):
+    meal_type: str = Field(pattern=r"^(breakfast|lunch|dinner|snack)$")
+    servings: float = Field(gt=0, le=100)
+    eaten_at: datetime | None = None
+
+
 class PlannedItemInput(BaseModel):
     food_id: UUID
     quantity_g: float = Field(gt=0, le=20000)
@@ -1446,16 +1477,85 @@ def _fitness_zone() -> ZoneInfo:
 
 
 @app.get("/fitness/foods/", dependencies=[Depends(limit_food_search)])
-def search_fitness_foods(request: Request, q: str, limit: int = 12) -> dict:
+def search_fitness_foods(request: Request, q: str, limit: int = 12, page: int = 1) -> dict:
     _uid(request)
     query = q.strip()
     if not query or len(query) > 100:
         raise HTTPException(422, "Enter a food name up to 100 characters")
     try:
-        foods, attribution = search_food_providers(query, min(max(limit, 1), 20))
+        foods, attribution = search_food_providers(query, min(max(limit, 1), 20), min(max(page, 1), 100))
     except Exception as exc:
         raise HTTPException(503, "Open Food Facts is temporarily unavailable") from exc
-    return {"foods": foods, "attribution": attribution}
+    return {"foods": foods, "attribution": attribution, "page": min(max(page, 1), 100)}
+
+
+def _fitness_recipe_view(recipe: dict) -> dict:
+    total = {key: 0.0 for key in ("calories", "protein_g", "carbs_g", "fat_g")}
+    weight = 0.0
+    for item in recipe["items"]:
+        weight += float(item["quantity_g"])
+        scaled = scale_nutrients({"calories": item["calories_per_100g"], "protein_g": item["protein_per_100g"], "carbs_g": item["carbs_per_100g"], "fat_g": item["fat_per_100g"]}, float(item["quantity_g"]))
+        for key in total:
+            total[key] += scaled[key]
+    items = [{**item, "nutrients_per_100g": {"calories": item["calories_per_100g"], "protein_g": item["protein_per_100g"], "carbs_g": item["carbs_per_100g"], "fat_g": item["fat_per_100g"]}} for item in recipe["items"]]
+    return {**recipe, "items": items, "total_weight_g": round(weight, 2), "totals": {key: round(value, 2) for key, value in total.items()},
+            "per_serving": {key: round(value / recipe["servings"], 2) for key, value in total.items()}}
+
+
+@app.get("/fitness/recipes/")
+def list_fitness_recipes(request: Request) -> list[dict]:
+    with DB(_uid(request)) as db:
+        return [_fitness_recipe_view(recipe) for recipe in db.list_fitness_recipes()]
+
+
+@app.post("/fitness/recipes/")
+def create_fitness_recipe(request: Request, body: FitnessRecipeInput) -> dict:
+    with DB(_uid(request)) as db:
+        return _fitness_recipe_view(db.save_fitness_recipe(body.model_dump()))
+
+
+@app.get("/fitness/recipes/{recipe_id}/")
+def get_fitness_recipe(recipe_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        recipe = db.fitness_recipe(str(recipe_id))
+    if not recipe:
+        raise HTTPException(404, "Recipe not found")
+    return _fitness_recipe_view(recipe)
+
+
+@app.put("/fitness/recipes/{recipe_id}/")
+def update_fitness_recipe(recipe_id: UUID, request: Request, body: FitnessRecipeInput) -> dict:
+    with DB(_uid(request)) as db:
+        recipe = db.save_fitness_recipe(body.model_dump(), str(recipe_id))
+    if not recipe:
+        raise HTTPException(404, "Recipe not found")
+    return _fitness_recipe_view(recipe)
+
+
+@app.delete("/fitness/recipes/{recipe_id}/")
+def delete_fitness_recipe(recipe_id: UUID, request: Request) -> dict:
+    with DB(_uid(request)) as db:
+        if not db.fitness_recipe(str(recipe_id)):
+            raise HTTPException(404, "Recipe not found")
+        db.delete_fitness_recipe(str(recipe_id))
+    return {"deleted": True}
+
+
+@app.post("/fitness/recipes/{recipe_id}/log/")
+def log_fitness_recipe(recipe_id: UUID, request: Request, body: FitnessRecipeLogInput) -> dict:
+    with DB(_uid(request)) as db:
+        recipe = db.fitness_recipe(str(recipe_id))
+        if not recipe:
+            raise HTTPException(404, "Recipe not found")
+        summary = _fitness_recipe_view(recipe)
+        amount = body.servings
+        meal = db.create_meal({"eaten_at": body.eaten_at or datetime.now(timezone.utc), "meal_type": body.meal_type,
+            "food_name": recipe["name"], "quantity_g": round(summary["total_weight_g"] / recipe["servings"] * amount, 2),
+            "calories": round(summary["per_serving"]["calories"] * amount, 2),
+            "protein_g": round(summary["per_serving"]["protein_g"] * amount, 2),
+            "carbs_g": round(summary["per_serving"]["carbs_g"] * amount, 2), "fat_g": round(summary["per_serving"]["fat_g"] * amount, 2),
+            "source": "manual", "source_id": None})
+    return meal
 
 
 @app.get("/fitness/day/")
@@ -1477,6 +1577,12 @@ def fitness_day(request: Request, day: date | None = None) -> dict:
 def recent_fitness_foods(request: Request) -> list[dict]:
     with DB(_uid(request)) as db:
         return db.recent_foods()
+
+
+@app.post("/fitness/foods/import/")
+def import_fitness_food(request: Request, body: FitnessFoodInput) -> dict:
+    with DB(_uid(request)) as db:
+        return db.save_fitness_food(body.model_dump(), favorite=False)
 
 
 @app.get("/fitness/favorites/")

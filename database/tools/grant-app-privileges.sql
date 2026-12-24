@@ -10,7 +10,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     workout_template_exercises, meal_plans, planned_meals, planned_meal_items,
     training_plans, training_plan_sessions, training_plan_exercises,
     nutrition_shopping_lists, nutrition_shopping_items, nutrition_goal_history,
-    fitness_weight_entries, fitness_water_goals, fitness_water_entries
+    fitness_weight_entries, fitness_water_goals, fitness_water_entries,
+    fitness_recipes, fitness_recipe_items
 TO :"app_user";
 REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM :"app_user";
 GRANT EXECUTE ON FUNCTION lumio_login(TEXT, TEXT), lumio_get_credentials(TEXT),

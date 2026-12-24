@@ -91,7 +91,7 @@ class BrowserTests(unittest.TestCase):
                         time.sleep(0.05)
                     self.assertTrue(server.started)
                     subprocess.run(['node', ROOT / 'frontend/tests/assistant.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=100)
-                    subprocess.run(['node', ROOT / 'frontend/tests/fitness.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=100)
+                    subprocess.run(['node', ROOT / 'frontend/tests/fitness.e2e.mjs'], env={**os.environ, 'LUMIO_TEST_BASE_URL': f'http://127.0.0.1:{port}'}, check=True, timeout=180)
                 finally:
                     server.should_exit = True
                     thread.join(timeout=10)

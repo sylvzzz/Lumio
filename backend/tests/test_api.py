@@ -189,6 +189,42 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/fitness/meals/{meal.json()['id']}/").status_code, 200)
         self.assertEqual(self.client.get('/api/fitness/day/', params={'day': day}).json()['meals'], [])
 
+    def test_recipe_totals_logging_history_and_cross_user_isolation(self):
+        day = datetime.now(ZoneInfo('Europe/Lisbon')).date().isoformat()
+        body = {'name': 'Rice bowl', 'servings': 2, 'instructions': 'Cook and serve.', 'items': [
+            {'food_name': 'Cooked rice', 'quantity_g': 200, 'source': 'usda_fdc', 'source_id': '168878',
+             'nutrients_per_100g': {'calories': 130, 'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3}},
+            {'food_name': 'Chicken breast', 'quantity_g': 200, 'source': 'manual',
+             'nutrients_per_100g': {'calories': 165, 'protein_g': 31, 'carbs_g': 0, 'fat_g': 3.6}},
+        ]}
+        created = self.client.post('/api/fitness/recipes/', json=body)
+        self.assertEqual(created.status_code, 200, created.text)
+        recipe = created.json()
+        self.assertEqual(recipe['total_weight_g'], 400)
+        self.assertEqual(recipe['per_serving']['calories'], 295)
+        logged = self.client.post(f"/api/fitness/recipes/{recipe['id']}/log/", json={'meal_type': 'lunch', 'servings': 2, 'eaten_at': f'{day}T13:00:00+00:00'})
+        self.assertEqual(logged.status_code, 200, logged.text)
+        self.assertEqual(logged.json()['calories'], 590)
+        changed = self.client.put(f"/api/fitness/recipes/{recipe['id']}/", json={**body, 'name': 'Updated rice bowl'})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        history = self.client.get('/api/fitness/day/', params={'day': day}).json()['meals']
+        self.assertEqual(history[0]['food_name'], 'Rice bowl')
+        self.assertEqual(history[0]['calories'], 590)
+        with TestClient(self.api.app) as foreign:
+            register(foreign)
+            self.assertEqual(foreign.get('/api/fitness/recipes/').json(), [])
+            self.assertEqual(foreign.get(f"/api/fitness/recipes/{recipe['id']}/").status_code, 404)
+            self.assertEqual(foreign.delete(f"/api/fitness/recipes/{recipe['id']}/").status_code, 404)
+        self.assertEqual(self.client.delete(f"/api/fitness/recipes/{recipe['id']}/").status_code, 200)
+
+    def test_food_search_remains_available_from_local_catalogue_offline(self):
+        with patch('src.fitness.search_open_food_facts', side_effect=OSError('provider offline')):
+            response = self.client.get('/api/fitness/foods/', params={'q': 'arroz cozido'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('USDA FoodData Central SR Legacy (public domain)', response.json()['attribution'])
+        self.assertTrue(response.json()['foods'])
+        self.assertTrue(response.json()['foods'][0]['name'].lower().startswith('rice, white'))
+
     def test_assistant_fitness_meal_batch_uses_approval_and_verified_snapshots(self):
         foods = []
         for name, calories, protein in [('Cooked rice', 130, 2.7), ('Grilled chicken breast', 165, 31)]:

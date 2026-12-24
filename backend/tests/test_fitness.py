@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from src.fitness import scale_nutrients, search_open_food_facts, search_usda_fdc, shopping_list_text, suggest_nutrition_targets
+from src.fitness import scale_nutrients, search_local_foods, search_open_food_facts, search_usda_fdc, shopping_list_text, suggest_nutrition_targets
 
 
 class FitnessDomainTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class FitnessDomainTests(unittest.TestCase):
             "energy-kcal_100g": 100, "proteins_100g": 3, "carbohydrates_100g": 10}})
         products.append({"code": "0", "product_name": "Duplicate", "nutriments": {
             "energy-kcal_100g": 100, "proteins_100g": 3, "carbohydrates_100g": 10, "fat_100g": 2}})
-        payload = json.dumps({"products": products}).encode()
+        payload = json.dumps({"hits": products}).encode()
 
         class Response:
             def __enter__(self): return self
@@ -51,6 +51,18 @@ class FitnessDomainTests(unittest.TestCase):
             search_open_food_facts("arroz", limit=2)
         self.assertEqual([food["name"] for food in result], ["Food 0", "Food 1"])
         self.assertEqual(upstream.call_count, 1)
+
+    def test_open_food_facts_barcode_lookup_uses_exact_code_query(self):
+        payload = json.dumps({"hits": [{"code": "5600315281610", "product_name_pt": "Iogurte grego", "nutriments": {
+            "energy-kcal_100g": 133, "proteins_100g": 5.4, "carbohydrates_100g": 18, "fat_100g": 4.8}}]}).encode()
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return None
+            def read(self, _limit): return payload
+        with patch("src.fitness.urlopen", return_value=Response()) as upstream:
+            result = search_open_food_facts("5600315281610", 1)
+        self.assertEqual(result[0]["source_id"], "5600315281610")
+        self.assertEqual(json.loads(upstream.call_args.args[0].data)["q"], 'code:"5600315281610"')
 
     def test_usda_food_values_are_mapped_and_source_attributed(self):
         payload = json.dumps({"foods": [{"fdcId": 1234, "description": "Rice, white, cooked", "foodNutrients": [
@@ -68,6 +80,22 @@ class FitnessDomainTests(unittest.TestCase):
         self.assertEqual(result[0]["source"], "usda_fdc")
         self.assertEqual(result[0]["source_id"], "1234")
         self.assertEqual(result[0]["calories"], 130)
+
+    def test_local_catalogue_resolves_portuguese_and_english_generic_foods(self):
+        for query in ("arroz cozido", "arroz integral", "massa", "frango", "ovo", "banana", "aveia", "batata", "azeite", "pão", "leite", "iogurte grego", "salmão", "atum", "carne picada", "manteiga de amendoim", "whey protein", "cooked rice", "chicken breast"):
+            with self.subTest(query=query):
+                foods = search_local_foods(query, 5)
+                self.assertTrue(foods, query)
+                self.assertTrue(all(food["source"] == "usda_fdc" and food["source_id"] for food in foods))
+                self.assertTrue(all(all(key in food for key in ("calories", "protein_g", "carbs_g", "fat_g")) for food in foods))
+        cooked_rice = search_local_foods("arroz cozido", 5)[0]["name"].casefold()
+        chicken = search_local_foods("chicken breast", 5)[0]["name"].casefold()
+        self.assertIn("cooked", cooked_rice)
+        self.assertNotIn("parboiled", cooked_rice)
+        self.assertIn("breast", chicken)
+        self.assertNotIn("deli", chicken)
+        self.assertIn("raw", chicken)
+        self.assertTrue(search_local_foods("oats", 1)[0]["name"].startswith("Oats ("))
 
 
 if __name__ == "__main__":
