@@ -695,6 +695,7 @@ class DB:
 
     def list_exercises(self, query: str = "", *, muscle: str = "", equipment: str = "", category: str = "", favorites_only: bool = False, limit: int = 60, offset: int = 0) -> list[dict]:
         folded = "".join(char for char in unicodedata.normalize("NFKD", query.casefold()) if not unicodedata.combining(char))
+        accents = "'áàãâäéèêëíìîïóòõôöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'"
         return self.fetch_all("""
             SELECT e.id, COALESCE(CASE WHEN (SELECT language FROM users WHERE id=%s)='pt' THEN e.name_pt END,e.name_en,e.name) AS name,
                    e.name AS source_name,e.source,e.source_id,e.muscle_group,e.secondary_muscles,e.equipment,e.category,
@@ -702,14 +703,14 @@ class DB:
                    EXISTS(SELECT 1 FROM fitness_exercise_favorites f WHERE f.exercise_id=e.id) AS favorite
             FROM exercises e
             WHERE (e.user_id IS NULL OR e.user_id=%s)
-              AND (%s='' OR e.name ILIKE %s OR COALESCE(e.name_en,'') ILIKE %s OR COALESCE(e.name_pt,'') ILIKE %s OR EXISTS(SELECT 1 FROM unnest(e.aliases) a WHERE a ILIKE %s))
+              AND (%s='' OR translate(lower(e.name),""" + accents + """) ILIKE %s OR translate(lower(COALESCE(e.name_en,'')),""" + accents + """) ILIKE %s OR translate(lower(COALESCE(e.name_pt,'')),""" + accents + """) ILIKE %s OR EXISTS(SELECT 1 FROM unnest(e.aliases) a WHERE translate(lower(a),""" + accents + """) ILIKE %s))
               AND (%s='' OR e.muscle_group ILIKE %s OR EXISTS(SELECT 1 FROM unnest(e.secondary_muscles) m WHERE m ILIKE %s))
               AND (%s='' OR e.equipment ILIKE %s)
               AND (%s='' OR e.category ILIKE %s)
               AND (NOT %s OR EXISTS(SELECT 1 FROM fitness_exercise_favorites f WHERE f.exercise_id=e.id))
             ORDER BY (e.user_id IS NOT NULL),
-                     CASE WHEN %s<>'' AND lower(COALESCE(e.name_en,e.name))=lower(%s) THEN 0
-                          WHEN %s<>'' AND lower(COALESCE(e.name_pt,''))=lower(%s) THEN 1 ELSE 2 END,
+                     CASE WHEN %s<>'' AND translate(lower(COALESCE(e.name_en,e.name)),""" + accents + """)=%s THEN 0
+                          WHEN %s<>'' AND translate(lower(COALESCE(e.name_pt,'')),""" + accents + """)=%s THEN 1 ELSE 2 END,
                      COALESCE(e.name_en,e.name)
             LIMIT %s OFFSET %s
         """, [self.user_id,self.user_id,folded,f"%{folded}%",f"%{folded}%",f"%{folded}%",f"%{folded}%",
