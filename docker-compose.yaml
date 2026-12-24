@@ -19,7 +19,8 @@ services:
       - db_user
       - db_password
     depends_on:
-      - database
+      database:
+        condition: service_healthy
 
   nginx:
     build: ./nginx
@@ -33,6 +34,12 @@ services:
   database:
     build: ./database
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/lib/postgresql/data/.lumio-ready && pg_isready -q -h 127.0.0.1 -p 5432"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+      start_period: 10s
     secrets:
       - db_name
       - db_user
@@ -50,7 +57,8 @@ services:
     container_name: lumio-adminer
     restart: unless-stopped
     depends_on:
-      - database
+      database:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
     networks:

@@ -11,6 +11,7 @@ DB_PASSWORD=$(cat /run/secrets/db_password)
 
 mkdir -p /var/lib/postgresql/data
 chown -R postgres:postgres /var/lib/postgresql
+rm -f /var/lib/postgresql/data/.lumio-ready
 
 if [ ! -s /var/lib/postgresql/data/PG_VERSION ]; then
     echo "No data found, initializing database ..."
@@ -65,5 +66,6 @@ echo "host all all 0.0.0.0/0 scram-sha-256" >> /var/lib/postgresql/data/pg_hba.c
 echo "host all all ::/0 scram-sha-256" >> /var/lib/postgresql/data/pg_hba.conf
 
 echo "Starting PostgreSQL ..."
+su postgres -c "touch /var/lib/postgresql/data/.lumio-ready"
 
 exec su postgres -c "postgres -D /var/lib/postgresql/data"
