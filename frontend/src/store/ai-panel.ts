@@ -9,7 +9,10 @@ interface AIPanelState {
   open: boolean
   menuOpen: boolean
   width: number
+  prompt: string | null
   openPanel: () => void
+  askLumio: (prompt: string) => void
+  clearPrompt: () => void
   closePanel: () => void
   openMenu: () => void
   closeMenu: () => void
@@ -24,7 +27,10 @@ export const useAIPanelStore = create<AIPanelState>()(
       open: isDesktopViewport,
       menuOpen: false,
       width: AI_PANEL_DEFAULT_WIDTH,
+      prompt: null,
       openPanel: () => set({ open: true, menuOpen: false }),
+      askLumio: prompt => set({ open: true, menuOpen: false, prompt }),
+      clearPrompt: () => set({ prompt: null }),
       closePanel: () => set({ open: false }),
       openMenu: () => set({ open: false, menuOpen: true }),
       closeMenu: () => set({ menuOpen: false }),

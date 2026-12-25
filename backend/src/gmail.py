@@ -191,10 +191,13 @@ def _view_url(value) -> str | None:
 def _email_item(message: dict, thread_id: str | None = None) -> dict:
     subject = str(message.get('subject') or '(no subject)')[:300]
     attachments = message.get('attachments') if isinstance(message.get('attachments'), list) else []
+    recipients = lambda key: [str(value)[:300] for value in (message.get(key) or [])[:20] if isinstance(value, str)] if isinstance(message.get(key), list) else []
     return {
         'id': str(message.get('id') or '')[:200],
         'thread_id': str(message.get('threadId') or thread_id or '')[:200],
         'sender': str(message.get('sender') or '')[:300],
+        'to_recipients': recipients('toRecipients'),
+        'cc_recipients': recipients('ccRecipients'),
         'subject': subject,
         'date': str(message.get('date') or '')[:80],
         'snippet': re.sub(r'\s+', ' ', str(message.get('snippet') or ''))[:350],

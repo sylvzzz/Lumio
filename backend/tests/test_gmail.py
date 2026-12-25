@@ -37,12 +37,13 @@ class GmailReadOnlyTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 'gmail_operation_not_allowed')
 
     def test_search_is_bounded_and_only_calls_allowlisted_mcp_operation(self):
-        response = {'threads': [{'id': 'thread_1', 'messages': [{'id': 'msg_1', 'threadId': 'thread_1', 'subject': 'Exam', 'sender': 'Teacher', 'snippet': 'Date'}]}], 'resultCountEstimate': 1}
+        response = {'threads': [{'id': 'thread_1', 'messages': [{'id': 'msg_1', 'threadId': 'thread_1', 'subject': 'Exam', 'sender': 'Teacher', 'toRecipients': ['me@example.test'], 'ccRecipients': ['class@example.test'], 'snippet': 'Date'}]}], 'resultCountEstimate': 1}
         with patch.object(gmail, 'access_token', return_value='synthetic-token'), patch.object(gmail, '_call_mcp_async', return_value=response) as mcp_call:
             result = gmail.search_threads('synthetic-user', 'subject:exam', 100)
         self.assertEqual(mcp_call.call_args.args[1], 'search_threads')
         self.assertEqual(mcp_call.call_args.args[2]['pageSize'], 10)
         self.assertEqual(result['threads'][0]['email']['thread_id'], 'thread_1')
+        self.assertEqual(result['threads'][0]['email']['to_recipients'], ['me@example.test'])
         self.assertEqual(gmail.ALLOWED_TOOLS, {'search_threads', 'get_thread', 'get_message'})
 
     def test_official_mcp_v2_client_uses_authenticated_streamable_http(self):

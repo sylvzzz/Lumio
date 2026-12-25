@@ -12,6 +12,7 @@ const pt = {
   navDocuments: 'Documentos',
   navEmails: 'Emails',
   navTasks: 'Tarefas',
+  navFitness: 'Fitness',
   navLumio: 'Lumio',
   navFaq: 'FAQ',
   navSettings: 'Definições',
@@ -210,24 +211,29 @@ const pt = {
   saveAndFinish: 'Guardar e finalizar',
 
   // intro
-  introTagline: 'O teu workspace pessoal com IA. Centraliza notas, documentos, emails e calendário num só lugar.',
+  introTagline: 'O teu espaço pessoal para organizar o dia — notas, documentos, emails, calendário, tarefas e Fitness, com Lumio a ajudar-te a compreender e preparar ações.',
   getStarted: 'Começar',
   startNow: 'Começar agora',
   whyTitle: 'Porquê usar o Lumio?',
-  whyText: 'Em vez de ter tudo espalhado por diferentes apps, o Lumio junta tudo num workspace inteligente. O teu assistente IA tem acesso a todo o teu conteúdo e ajuda-te a encontrar, resumir e organizar sem perder tempo à procura.',
-  privacyNote: 'Tudo no teu dispositivo. Simples, rápido e privado.',
+  whyText: 'Em vez de ter tudo espalhado por diferentes apps, o Lumio junta organização, conhecimento e Fitness num único espaço. O assistente pode pesquisar informação autorizada e preparar ações para reveres antes de as aprovar.',
+  privacyNote: 'Tu decides o que ligas e que propostas aprovas.',
   introMorning: 'Bom dia, Diogo',
   introReady: 'Tudo o que precisas está pronto.',
   introSearch: 'Pesquisar tudo...',
   quickAccess: 'Acesso rápido',
   introRecentNotes: 'Notas Recentes',
   introTodayAgenda: 'Agenda Hoje',
-  introChatQuestion: 'O que diz o documento "Relatório Progresso.pdf" sobre o prazo?',
-  introChatAnswer: 'No Relatório Progresso.pdf, o prazo para conclusão da fase 2 foi definido para 15 de Novembro de 2025. Foi também mencionado que serão necessários testes antes da entrega.',
+  introChatQuestion: 'Marca Amigo Secreto amanhã das 21:00 às 22:00.',
+  introChatAnswer: 'Encontrei este horário livre. Revê a proposta e confirma para adicionar ao calendário.',
   introMockNote1: 'Reunião com equipa - discutir roadmap Q4',
   introMockNote2: 'Ideias para projeto Lumio',
   introMockEvent1: 'Reunião Equipa',
   introMockEvent2: 'Apresentação Cliente',
+  introGenUITitle: 'Proposta de evento',
+  introGenUIEvent: 'Amigo Secreto',
+  introGenUITime: 'Amanhã · 21:00–22:00',
+  introGenUIConfirm: 'Confirmar',
+  introGenUICancel: 'Cancelar',
   featureAI: 'IA Inteligente',
   featureAIDesc: 'Assistente que entende todo o teu conteúdo e responde com contexto',
   featureDocs: 'Documentos',
@@ -237,9 +243,13 @@ const pt = {
   featureCalendar: 'Calendário',
   featureCalendarDesc: 'Gere os teus eventos e compromissos',
   featureEmails: 'Emails',
-  featureEmailsDesc: 'Tudo centralizado na tua caixa de entrada',
+  featureEmailsDesc: 'Liga o Gmail em modo de leitura, pesquisa emails e pede resumos ao Lumio.',
   featureChat: 'Chat com contexto',
-  featureChatDesc: 'Pergunta ao Lumio sobre qualquer coisa que guardaste',
+  featureChatDesc: 'Pergunta sobre notas, documentos, calendário e os teus dados de Fitness.',
+  featureFitness: 'Fitness',
+  featureFitnessDesc: 'Regista refeições, água, peso e treinos; acompanha os teus objetivos e progresso.',
+  featureAgentic: 'Lumio trata das tarefas contigo',
+  featureAgenticDesc: 'Pede planos e alterações entre tarefas, notas e calendário. Revês e aprovas antes de qualquer alteração.',
 
   // not found
   notFoundTitle: 'Página não encontrada',
@@ -325,6 +335,7 @@ const en: Record<TextKey, string> = {
   navDocuments: 'Documents',
   navEmails: 'Emails',
   navTasks: 'Tasks',
+  navFitness: 'Fitness',
   navLumio: 'Lumio',
   navFaq: 'FAQ',
   navSettings: 'Settings',
@@ -510,24 +521,29 @@ const en: Record<TextKey, string> = {
   apiKeyInputPlaceholder: 'API Key...',
   saveAndFinish: 'Save and finish',
 
-  introTagline: 'Your personal AI workspace. Notes, documents, emails and calendar, all in one place.',
+  introTagline: 'Your personal space to organize the day — notes, documents, email, calendar, tasks and Fitness, with Lumio helping you understand and prepare actions.',
   getStarted: 'Get started',
   startNow: 'Get started now',
   whyTitle: 'Why use Lumio?',
-  whyText: 'Instead of having everything scattered across different apps, Lumio brings it all together in one smart workspace. Your AI assistant has access to all your content and helps you find, summarize and organize it without wasting time searching.',
-  privacyNote: 'Everything on your device. Simple, fast and private.',
+  whyText: 'Instead of switching between apps, Lumio brings organization, knowledge and Fitness into one workspace. The assistant can search authorized information and prepare actions for you to review before approving.',
+  privacyNote: 'You choose what to connect and which proposals to approve.',
   introMorning: 'Good morning, Diogo',
   introReady: 'Everything you need is ready.',
   introSearch: 'Search everything...',
   quickAccess: 'Quick access',
   introRecentNotes: 'Recent Notes',
   introTodayAgenda: "Today's Schedule",
-  introChatQuestion: 'What does the "Progress Report.pdf" document say about the deadline?',
-  introChatAnswer: 'In Progress Report.pdf, the deadline for completing phase 2 was set to November 15, 2025. It was also mentioned that testing will be needed before delivery.',
+  introChatQuestion: 'Schedule Secret Santa tomorrow from 9:00 to 10:00 PM.',
+  introChatAnswer: 'This time is free. Review the proposal and confirm to add it to your calendar.',
   introMockNote1: 'Team meeting - discuss Q4 roadmap',
   introMockNote2: 'Ideas for the Lumio project',
   introMockEvent1: 'Team Meeting',
   introMockEvent2: 'Client Presentation',
+  introGenUITitle: 'Event proposal',
+  introGenUIEvent: 'Secret Santa',
+  introGenUITime: 'Tomorrow · 9:00–10:00 PM',
+  introGenUIConfirm: 'Confirm',
+  introGenUICancel: 'Cancel',
   featureAI: 'Smart AI',
   featureAIDesc: 'An assistant that understands all your content and answers with context',
   featureDocs: 'Documents',
@@ -537,9 +553,13 @@ const en: Record<TextKey, string> = {
   featureCalendar: 'Calendar',
   featureCalendarDesc: 'Manage your events and appointments',
   featureEmails: 'Emails',
-  featureEmailsDesc: 'Everything centralized in your inbox',
+  featureEmailsDesc: 'Connect Gmail in read-only mode, search messages and ask Lumio for summaries.',
   featureChat: 'Context-aware chat',
-  featureChatDesc: 'Ask Lumio about anything you have saved',
+  featureChatDesc: 'Ask about notes, documents, calendar and your Fitness data.',
+  featureFitness: 'Fitness',
+  featureFitnessDesc: 'Log meals, water, weight and workouts; follow your goals and progress.',
+  featureAgentic: 'Lumio helps get things done',
+  featureAgenticDesc: 'Ask for plans and changes across tasks, notes and calendar. Review and approve before anything changes.',
 
   notFoundTitle: 'Page not found',
   notFoundText: 'This page does not exist or was moved.',
@@ -654,85 +674,83 @@ export function monthName(lang: Lang, month: number): string {
 export const faqHowToUse: Record<Lang, string> = {
   pt: `**Como usar o Lumio**
 
-**O que é o Lumio?**
-O Lumio é o teu workspace pessoal com IA. Centraliza notas, documentos, emails, calendário e tarefas num só lugar, com um assistente inteligente que tem acesso a todo o teu conteúdo.
+O Lumio junta organização pessoal, conhecimento, Fitness e um assistente de IA num único espaço. As integrações são opcionais e podes usar as funções principais sem IA.
 
 **Primeiros passos**
-1. Configura o teu perfil no primeiro acesso (nome, idade e género).
-2. Carrega documentos (.PDF, .DOCX, .TXT, .MD) na secção Documentos.
-3. Cria notas, eventos no calendário e tarefas conforme necessidades.
-4. Usa o chat "Lumio" ou "Perguntar ao Lumio" para perguntar sobre o teu conteúdo.
+1. Configura o teu perfil e idioma em Definições.
+2. Cria tarefas, notas e eventos ou carrega documentos (.PDF, .DOCX, .TXT, .MD).
+3. Se quiseres, liga o Gmail em Definições → Aplicações conectadas.
+4. Abre o painel Lumio e pede uma pesquisa, explicação ou proposta.
 
-**Funcionalidades principais**
+**Notas, documentos e tarefas**
+- Cria e edita notas e tarefas diretamente ou através do assistente.
+- Carrega documentos para pesquisa contextual; o conteúdo recuperado é tratado como informação não fiável.
+- Consulta tarefas pendentes e próximos eventos no dashboard.
 
-**Notas**
-- Cria e edita notas rapidamente
-- Todas as notas são pesquisáveis pelo assistente
+**Calendário e propostas do Lumio**
+- Cria eventos no calendário interno do Lumio.
+- O assistente pode preparar ações relacionadas entre tarefas, notas e calendário.
+- Revê a proposta e aprova as alterações antes de serem guardadas. Uma mensagem no chat não aprova alterações.
+- O calendário Google não está ligado nesta integração Gmail.
 
-**Documentos**
-- Upload de ficheiros suportados
-- O Lumio lê e indexa o conteúdo para responder com base neles
-- Pesquisa global em todos os documentos
+**Fitness**
+- Regista refeições, receitas, água, peso e treinos manualmente; estas funções não dependem de IA.
+- Cria planos de refeições e listas de compras, bem como modelos e programas de treino.
+- Agenda treinos no calendário interno e acompanha histórico, objetivos e gráficos de progresso.
+- O dashboard mostra widgets e sugestões baseadas em regras e dados guardados; não faz chamadas automáticas ao LLM para gerar essas sugestões.
 
-**Calendário**
-- Adiciona eventos com data, hora e descrição
-- Visualiza a agenda no dashboard e na página Calendário
-
-**Tarefas**
-- Cria tarefas pendentes/concluídas
-- Acompanha o que falta fazer no dashboard
-
-**Chat com IA**
-- Pergunta qualquer coisa sobre as tuas notas, documentos ou calendário
-- O assistente responde com base no teu conteúdo quando relevante
-- Podes ter conversas com histórico guardado
+**Gmail conectado**
+- A ligação é opcional e só pede permissão de leitura.
+- Pesquisa mensagens, abre conversas e pede ao Lumio resumos ou ajuda com o conteúdo.
+- O Lumio não envia, responde, cria rascunhos, apaga nem altera emails.
+- O conteúdo só é enviado ao fornecedor de IA quando pedes uma análise. Os resultados de Gmail não ficam guardados no histórico de chat.
+- Podes desligar o Gmail em Definições sem afetar a tua conta Lumio.
 
 **Dicas**
-- Sê específico nas perguntas para obter melhores respostas
-- Carrega documentos importantes para o assistente os ter em contexto
-- Usa a pesquisa global para encontrar rapidamente qualquer coisa
-- O tema claro/escuro pode ser alterado no cabeçalho`,
+- Sê específico e indica datas, quantidades ou o email a que te referes.
+- Confirma sempre datas, valores e ações numa proposta antes de aprovar.
+- Usa a pesquisa global para encontrar páginas e conteúdo do Lumio.
+- O tema e idioma podem ser alterados em Definições.`,
 
   en: `**How to use Lumio**
 
-**What is Lumio?**
-Lumio is your personal AI workspace. It brings notes, documents, emails, calendar and tasks together in one place, with a smart assistant that has access to all your content.
+Lumio brings personal organization, knowledge, Fitness and an AI assistant into one workspace. Integrations are optional, and core features work without AI.
 
 **Getting started**
-1. Set up your profile on first access (name, age and gender).
-2. Upload documents (.PDF, .DOCX, .TXT, .MD) in the Documents section.
-3. Create notes, calendar events and tasks as you need them.
-4. Use the "Lumio" chat or "Ask Lumio" to ask questions about your content.
+1. Set up your profile and language in Settings.
+2. Create tasks, notes and events, or upload documents (.PDF, .DOCX, .TXT, .MD).
+3. Optionally connect Gmail in Settings → Connected Apps.
+4. Open the Lumio panel and ask it to search, explain or prepare a proposal.
 
-**Main features**
+**Notes, documents and tasks**
+- Create and edit notes and tasks directly or through the assistant.
+- Upload documents for contextual search; retrieved content is treated as untrusted information.
+- Review pending tasks and upcoming events on Home.
 
-**Notes**
-- Create and edit notes quickly
-- All notes are searchable by the assistant
+**Calendar and Lumio proposals**
+- Create events in Lumio's internal calendar.
+- The assistant can prepare related actions across tasks, notes and calendar.
+- Review and approve a proposal before changes are saved. A chat message does not approve changes.
+- Google Calendar is not connected by the Gmail integration.
 
-**Documents**
-- Upload supported files
-- Lumio reads and indexes the content to answer based on it
-- Global search across all documents
+**Fitness**
+- Manually log meals, recipes, water, weight and workouts; these features do not require AI.
+- Create meal plans and shopping lists, plus workout templates and training programs.
+- Schedule workouts in Lumio's internal calendar and review history, goals and progress charts.
+- Home can show Fitness widgets and rule-based insights; those insights do not make automatic LLM calls.
 
-**Calendar**
-- Add events with date, time and description
-- View your schedule on the dashboard and the Calendar page
-
-**Tasks**
-- Create pending/completed tasks
-- Track what is left to do on the dashboard
-
-**AI chat**
-- Ask anything about your notes, documents or calendar
-- The assistant answers based on your content when relevant
-- You can have conversations with saved history
+**Connected Gmail**
+- Gmail is optional and requests read-only access.
+- Search messages, open threads and ask Lumio to summarize or help with their content.
+- Lumio cannot send, reply, create drafts, delete or change email.
+- Email content is sent to the AI provider only when you request analysis. Gmail results are not saved to chat history.
+- You can disconnect Gmail in Settings without affecting your Lumio account.
 
 **Tips**
-- Be specific in your questions to get better answers
-- Upload important documents so the assistant has them in context
-- Use global search to quickly find anything
-- The light/dark theme can be changed in the header`,
+- Be specific and include dates, quantities or which email you mean.
+- Review dates, values and actions in a proposal before approving it.
+- Use global search to find Lumio pages and content.
+- Change the theme and language in Settings.`,
 }
 
 export interface FaqItem {
@@ -756,11 +774,31 @@ export const faqItems: Record<Lang, FaqItem[]> = {
     },
     {
       q: 'O Lumio guarda os meus dados onde?',
-      a: 'Tudo fica guardado localmente na pasta data/ do backend (notas, calendário, tarefas, documentos e histórico de chat).',
+      a: 'Os dados são guardados no backend e na base de dados da instalação Lumio. Os pedidos de chat podem enviar o contexto necessário ao fornecedor de IA configurado. O Gmail é opcional e as respostas/resultados Gmail não ficam guardados no histórico.',
     },
     {
       q: 'Como funciona o assistente?',
       a: 'Ao fazer perguntas, o Lumio pesquisa o teu conteúdo indexado e usa-o para dar respostas contextualizadas.',
+    },
+    {
+      q: 'O que é que o Lumio consegue fazer por mim?',
+      a: 'Pode pesquisar informação autorizada, explicar dados e preparar propostas para tarefas, notas e eventos do calendário interno. Revês e aprovas cada alteração antes de ser guardada.',
+    },
+    {
+      q: 'Como funciona a integração Gmail?',
+      a: 'Liga-a opcionalmente em Definições → Aplicações conectadas. A permissão é só de leitura: o Lumio pesquisa e abre emails, mas não envia, responde, cria rascunhos, apaga nem altera mensagens. O texto só é enviado ao fornecedor de IA quando pedes uma análise; resultados Gmail não ficam guardados no histórico do chat.',
+    },
+    {
+      q: 'O Lumio liga-se ao Google Calendar?',
+      a: 'Não. O Lumio tem o seu próprio calendário. A integração Gmail só permite leitura de emails e não pede acesso a outros serviços Google.',
+    },
+    {
+      q: 'O que posso fazer em Fitness?',
+      a: 'Podes registar alimentação, receitas, água, peso e treinos, criar planos de refeições, listas de compras e programas de treino, agendar sessões e consultar histórico e gráficos. O registo e os cálculos principais funcionam sem IA.',
+    },
+    {
+      q: 'As sugestões do dashboard usam IA?',
+      a: 'Não. As sugestões são calculadas por regras a partir dos teus dados guardados. Só a ação explícita “Perguntar ao Lumio” abre o assistente.',
     },
     {
       q: 'Posso apagar documentos?',
@@ -798,7 +836,7 @@ export const faqItems: Record<Lang, FaqItem[]> = {
     },
     {
       q: 'Where does Lumio store my data?',
-      a: 'Everything is stored locally in the backend data/ folder (notes, calendar, tasks, documents and chat history).',
+      a: 'Data is stored by the Lumio backend and its database. Chat requests may send the necessary context to the configured AI provider. Gmail is optional, and Gmail results and summaries are not saved to chat history.',
     },
     {
       q: 'How does the assistant work?',
@@ -818,7 +856,27 @@ export const faqItems: Record<Lang, FaqItem[]> = {
     },
     {
       q: 'What happens if I have no API key?',
-      a: 'The AI chat does not work without LLM_API_KEY configured in backend/.env, but you can still use notes, documents and calendar normally.',
+      a: 'The AI chat needs an AI provider configured for your account. You can still use notes, documents, calendar, tasks and Fitness without the assistant.',
+    },
+    {
+      q: 'What can Lumio do for me?',
+      a: 'It can search authorized information, explain data and prepare proposals for tasks, notes and events in Lumio’s internal calendar. You review and approve each change before it is saved.',
+    },
+    {
+      q: 'How does the Gmail integration work?',
+      a: 'Connect it optionally in Settings → Connected Apps. Permission is read-only: Lumio can search and open email, but cannot send, reply, create drafts, delete or change messages. Email text is sent to the AI provider only when you request analysis; Gmail results are not saved to chat history.',
+    },
+    {
+      q: 'Does Lumio connect to Google Calendar?',
+      a: 'No. Lumio has its own calendar. The Gmail integration only reads email and does not request access to other Google services.',
+    },
+    {
+      q: 'What can I do in Fitness?',
+      a: 'Log food, recipes, water, weight and workouts; create meal plans, shopping lists and training programs; schedule sessions; and review history and charts. Logging and core calculations work without AI.',
+    },
+    {
+      q: 'Do Home dashboard suggestions use AI?',
+      a: 'No. Suggestions are generated by rules from your saved data. Only an explicit “Ask Lumio” action opens the assistant.',
     },
     {
       q: 'How do I change the language?',

@@ -349,6 +349,8 @@ class GmailEmailItem(Contract):
     id: Annotated[str, Field(min_length=1, max_length=200)]
     thread_id: Annotated[str, Field(min_length=1, max_length=200)]
     sender: Annotated[str, Field(max_length=300)] = ''
+    to_recipients: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=20)
+    cc_recipients: list[Annotated[str, Field(max_length=300)]] = Field(default_factory=list, max_length=20)
     subject: Annotated[str, Field(max_length=300)] = ''
     date: Annotated[str, Field(max_length=80)] = ''
     snippet: Annotated[str, Field(max_length=350)] = ''

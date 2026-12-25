@@ -19,10 +19,18 @@ export function AIPanel() {
   const width = useAIPanelStore((s) => s.width)
   const setWidth = useAIPanelStore((s) => s.setWidth)
   const closePanel = useAIPanelStore((s) => s.closePanel)
+  const prompt = useAIPanelStore((s) => s.prompt)
+  const clearPrompt = useAIPanelStore((s) => s.clearPrompt)
   const { input, setInput, sending, messages, isLoading, sessionsError, currentSession, handleSend, handleNewChat, sessions, selectSession } = useChatComposer()
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const autoScrollRef = useRef(true)
+
+  useEffect(() => {
+    if (!prompt) return
+    clearPrompt()
+    void handleSend(prompt)
+  }, [prompt, clearPrompt, handleSend])
 
   useEffect(() => {
     if (!autoScrollRef.current) return

@@ -73,9 +73,16 @@ export function Dashboard() {
   const water = useQuery({ queryKey: ['fitness', 'water', fitnessDay], queryFn: () => api.fitness.waterDay(fitnessDay), enabled: !fitnessHidden, staleTime: 60_000 })
   const activeWorkout = useQuery({ queryKey: ['fitness', 'active-workout'], queryFn: api.fitness.activeWorkout, enabled: !fitnessHidden, staleTime: 30_000 })
   const workouts = useQuery({ queryKey: ['fitness', 'workouts'], queryFn: api.fitness.workouts, enabled: !fitnessHidden, staleTime: 60_000 })
-  const gmailStatus = useQuery({ queryKey: ['gmail', 'status'], queryFn: api.gmail.status, enabled: gmailWidgetEnabled, staleTime: 300_000, refetchOnWindowFocus: false })
+  const gmailStatus = useQuery({ queryKey: ['gmail', 'status'], queryFn: api.gmail.status, staleTime: 300_000, refetchOnWindowFocus: false })
   const gmailRecent = useQuery({ queryKey: ['gmail', 'recent', gmailCountOnly], queryFn: () => api.gmail.recent(!gmailCountOnly), enabled: gmailWidgetEnabled && !!gmailStatus.data?.connected, staleTime: 300_000, refetchOnWindowFocus: false })
   const quickWater = useMutation({ mutationFn: () => api.fitness.addWater(250), onMutate: async () => { const key = ['fitness', 'water', fitnessDay] as const; await queryClient.cancelQueries({ queryKey: key }); const previous = queryClient.getQueryData<Awaited<ReturnType<typeof api.fitness.waterDay>>>(key); if (previous) queryClient.setQueryData(key, { ...previous, total_ml: previous.total_ml + 250, entries: [...previous.entries, { id: 'optimistic-water', logged_at: new Date().toISOString(), amount_ml: 250 }] }); return { key, previous } }, onError: (_error, _variables, context) => { if (context?.previous) queryClient.setQueryData(context.key, context.previous) }, onSettled: () => queryClient.invalidateQueries({ queryKey: ['fitness', 'water', fitnessDay] }) })
+
+  useEffect(() => {
+    if (gmailStatus.data?.connected && localStorage.getItem('lumio-dashboard-gmail') !== 'false') {
+      localStorage.setItem('lumio-dashboard-gmail', 'true')
+      setGmailWidgetEnabled(true)
+    }
+  }, [gmailStatus.data?.connected])
 
   const hideFitness = () => {
     localStorage.setItem('lumio-dashboard-fitness-hidden', 'true')
@@ -173,12 +180,12 @@ export function Dashboard() {
 
   return (
     <div className="max-w-6xl mx-auto">
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 mt-6">
+      <div className="grid grid-cols-1 gap-4 mt-6 lg:grid-cols-8">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.1 }}
-          className="lg:col-span-3 bg-card rounded-2xl border border-border/50 overflow-hidden"
+          className={`${gmailWidgetEnabled ? 'lg:col-span-4' : 'lg:col-span-5'} bg-card rounded-2xl border border-border/50 overflow-hidden`}
         >
           <div className="flex items-center justify-between p-3 border-b border-border/50">
             <div className="flex items-center gap-2">
@@ -241,7 +248,7 @@ export function Dashboard() {
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.2 }}
-          className="lg:col-span-2 bg-card rounded-2xl border border-border/50 overflow-hidden"
+          className={`${gmailWidgetEnabled ? 'lg:col-span-2' : 'lg:col-span-3'} bg-card rounded-2xl border border-border/50 overflow-hidden`}
         >
           <div className="flex items-center justify-between p-3 border-b border-border/50">
             <div className="flex items-center gap-2">
@@ -269,6 +276,15 @@ export function Dashboard() {
             )}
           </div>
         </motion.div>
+
+        {gmailWidgetEnabled && <section aria-label="Gmail" className="min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-card lg:col-span-2">
+          <div className="flex items-center justify-between gap-2 border-b border-border/50 p-3"><Link to="/inbox" className="flex min-w-0 items-center gap-2 text-sm font-medium hover:text-accent"><Mail className="size-4 shrink-0 text-red-500" /><span>Gmail</span></Link><button type="button" onClick={() => { localStorage.setItem('lumio-dashboard-gmail', 'false'); queryClient.removeQueries({ queryKey: ['gmail', 'recent'] }); setGmailWidgetEnabled(false) }} className="rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted">{lang === 'pt' ? 'Ocultar' : 'Hide'}</button></div>
+          <div className="p-3">{gmailStatus.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A verificar ligação…' : 'Checking connection…'}</p> : !gmailStatus.data?.connected ? <Link to="/settings#connected-apps" className="text-xs text-accent">{lang === 'pt' ? 'Ligar Gmail nas Definições' : 'Connect Gmail in Settings'}</Link> : gmailRecent.isLoading ? <p role="status" className="text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : gmailRecent.isError ? <p role="status" className="text-xs text-destructive">{lang === 'pt' ? 'Não foi possível carregar.' : 'Could not load Gmail.'}</p> : <>
+            <p className="mb-2 text-[11px] text-muted-foreground">{lang === 'pt' ? `${gmailRecent.data?.unread_lower_bound ?? 0}+ por ler` : `${gmailRecent.data?.unread_lower_bound ?? 0}+ unread`}</p>
+            {!gmailCountOnly && <div className="space-y-1.5">{gmailRecent.data?.emails.slice(0, 2).map(email => <Link key={email.thread_id} to="/inbox" className="block min-w-0 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/60"><p className="truncate text-[11px] text-muted-foreground">{email.sender}</p><p className="truncate text-xs font-medium">{email.subject}</p></Link>)}</div>}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-1"><Link to="/inbox" className="text-xs font-medium text-accent">{lang === 'pt' ? 'Abrir caixa de entrada' : 'Open inbox'}</Link><div className="flex items-center"><button type="button" onClick={() => { const next = !gmailCountOnly; setGmailCountOnly(next); localStorage.setItem('lumio-dashboard-gmail-count-only', String(next)) }} className="rounded-lg px-2 py-1 text-[10px] text-muted-foreground hover:bg-muted">{gmailCountOnly ? (lang === 'pt' ? 'Mostrar emails' : 'Show email') : (lang === 'pt' ? 'Só contagem' : 'Count only')}</button><button type="button" aria-label={lang === 'pt' ? 'Atualizar Gmail' : 'Refresh Gmail'} disabled={gmailRecent.isFetching} onClick={() => void gmailRecent.refetch()} className="rounded-lg px-2 py-1 text-[10px] text-muted-foreground hover:bg-muted disabled:opacity-50">{lang === 'pt' ? 'Atualizar' : 'Refresh'}</button></div></div>
+          </>}</div>
+        </section>}
       </div>
 
       {!fitnessHidden && <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mt-4 min-w-0 rounded-2xl border border-border/50 bg-card p-3 sm:p-4">
@@ -282,13 +298,6 @@ export function Dashboard() {
         </div>}
       </motion.section>}
       {fitnessHidden && <button onClick={showFitness} className="mt-3 min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{lang === 'pt' ? 'Mostrar resumo Fitness' : 'Show Fitness summary'}</button>}
-
-      <section className="mt-4 rounded-2xl border border-border/50 bg-card p-3 sm:p-4">
-        {!gmailWidgetEnabled ? <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Gmail</h2><p className="mt-1 text-xs text-muted-foreground">{lang === 'pt' ? 'Widget opcional. Só mostra emails depois de o ativares.' : 'Optional widget. Email appears only after you enable it.'}</p></div><button type="button" onClick={() => { localStorage.setItem('lumio-dashboard-gmail', 'true'); setGmailWidgetEnabled(true) }} className="min-h-10 rounded-xl border border-border px-3 text-sm hover:bg-muted">{lang === 'pt' ? 'Ativar widget' : 'Enable widget'}</button></div> : <>
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-2 text-sm font-semibold"><Mail className="size-4 text-accent" />Gmail</h2><div className="flex gap-1"><button type="button" onClick={() => { const next = !gmailCountOnly; setGmailCountOnly(next); localStorage.setItem('lumio-dashboard-gmail-count-only', String(next)) }} className="min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted">{gmailCountOnly ? (lang === 'pt' ? 'Mostrar prévias' : 'Show previews') : (lang === 'pt' ? 'Só contagem' : 'Count only')}</button><button type="button" disabled={gmailRecent.isFetching} onClick={() => void gmailRecent.refetch()} className="min-h-9 rounded-lg px-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-50">{lang === 'pt' ? 'Atualizar' : 'Refresh'}</button><button type="button" onClick={() => { localStorage.removeItem('lumio-dashboard-gmail'); queryClient.removeQueries({ queryKey: ['gmail'] }); setGmailWidgetEnabled(false) }} className="min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted">{lang === 'pt' ? 'Ocultar' : 'Hide'}</button></div></div>
-          {gmailStatus.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A verificar ligação…' : 'Checking connection…'}</p> : !gmailStatus.data?.connected ? <Link to="/settings#connected-apps" className="text-sm text-accent">{lang === 'pt' ? 'Ligar Gmail nas Definições' : 'Connect Gmail in Settings'}</Link> : gmailRecent.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : gmailRecent.isError ? <p role="status" className="text-xs text-muted-foreground">{lang === 'pt' ? 'Não foi possível atualizar o Gmail.' : 'Could not refresh Gmail.'}</p> : <><p className="text-sm">{lang === 'pt' ? `Pelo menos ${gmailRecent.data?.unread_lower_bound ?? 0} por ler` : `At least ${gmailRecent.data?.unread_lower_bound ?? 0} unread`}</p>{!gmailCountOnly && <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{gmailRecent.data?.emails.slice(0, 3).map(email => <a key={email.thread_id} href={email.view_url || `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(email.thread_id)}`} target="_blank" rel="noreferrer" className="min-w-0 rounded-xl border border-border/50 p-3 hover:bg-muted/40"><p className="truncate text-xs text-muted-foreground">{email.sender}</p><p className="mt-1 truncate text-sm font-medium">{email.subject}</p><p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{email.snippet}</p></a>)}</div>}</>}
-        </>}
-      </section>
 
       <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         <section aria-label={lang === 'pt' ? 'Para ti' : 'For you'} className="min-w-0 overflow-hidden rounded-2xl border border-accent/25 bg-accent/[0.04]">

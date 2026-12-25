@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { useT } from '@/hooks/useUser'
-import { Bot, FileText, StickyNote, Calendar, Mail, Brain, ArrowRight, Moon, Sun, Home, CheckSquare, Search, Send, User } from 'lucide-react'
+import { useLang, useT } from '@/hooks/useUser'
+import { faqItems } from '@/i18n'
+import { Bot, FileText, StickyNote, Calendar, Mail, Brain, ArrowRight, Moon, Sun, Home, CheckSquare, Search, Send, User, Activity, Sparkles } from 'lucide-react'
 
 interface IntroProps {
   onContinue: () => void
@@ -34,6 +35,7 @@ function ThemeToggle() {
 
 export function Intro({ onContinue }: IntroProps) {
   const t = useT()
+  const lang = useLang()
 
   const features = [
     { icon: Brain, title: t.featureAI, description: t.featureAIDesc },
@@ -41,6 +43,8 @@ export function Intro({ onContinue }: IntroProps) {
     { icon: StickyNote, title: t.featureNotes, description: t.featureNotesDesc },
     { icon: Calendar, title: t.featureCalendar, description: t.featureCalendarDesc },
     { icon: Mail, title: t.featureEmails, description: t.featureEmailsDesc },
+    { icon: Activity, title: t.featureFitness, description: t.featureFitnessDesc },
+    { icon: Sparkles, title: t.featureAgentic, description: t.featureAgenticDesc },
     { icon: Bot, title: t.featureChat, description: t.featureChatDesc },
   ]
 
@@ -48,7 +52,9 @@ export function Intro({ onContinue }: IntroProps) {
     { name: t.navNotes, icon: StickyNote, color: 'text-accent' },
     { name: t.navDocuments, icon: FileText, color: 'text-red-500' },
     { name: t.navCalendar, icon: Calendar, color: 'text-orange-500' },
+    { name: t.navEmails, icon: Mail, color: 'text-red-500' },
     { name: t.navTasks, icon: CheckSquare, color: 'text-green-500' },
+    { name: t.featureFitness, icon: Activity, color: 'text-accent' },
   ]
 
   const mockNotes = [
@@ -68,6 +74,7 @@ export function Intro({ onContinue }: IntroProps) {
     { icon: FileText, label: t.navDocuments },
     { icon: Mail, label: t.navEmails },
     { icon: CheckSquare, label: t.navTasks },
+    { icon: Activity, label: t.navFitness },
     { icon: Bot, label: t.navLumio },
   ]
 
@@ -153,7 +160,7 @@ export function Intro({ onContinue }: IntroProps) {
                   </div>
                   <div className="mb-6">
                     <h2 className="text-lg font-medium mb-3">{t.quickAccess}</h2>
-                    <div className="grid grid-cols-4 gap-2">
+                    <div className="grid grid-cols-3 gap-2 xl:grid-cols-6">
                       {quickLinks.map((link) => (
                         <div
                           key={link.name}
@@ -219,6 +226,11 @@ export function Intro({ onContinue }: IntroProps) {
                       </div>
                       <div className="bg-accent/5 border border-accent/20 rounded-2xl rounded-tl-md px-3 py-2 max-w-[280px]">
                         <p className="text-xs">{t.introChatAnswer}</p>
+                        <div aria-label={t.introGenUITitle} className="mt-3 overflow-hidden rounded-xl border border-border/70 bg-card text-left shadow-sm">
+                          <div className="flex items-center gap-2 border-b border-border/50 px-3 py-2"><Calendar className="size-3.5 text-accent" /><span className="text-[11px] font-semibold">{t.introGenUITitle}</span></div>
+                          <div className="px-3 py-2"><p className="text-xs font-medium">{t.introGenUIEvent}</p><p className="mt-1 text-[11px] text-muted-foreground">{t.introGenUITime}</p></div>
+                          <div className="flex gap-2 border-t border-border/50 px-3 py-2"><span className="rounded-md bg-accent px-2 py-1 text-[10px] font-medium text-accent-foreground">{t.introGenUIConfirm}</span><span className="rounded-md border border-border px-2 py-1 text-[10px]">{t.introGenUICancel}</span></div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -273,6 +285,13 @@ export function Intro({ onContinue }: IntroProps) {
             </motion.div>
           ))}
         </motion.div>
+
+        <motion.section initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: 0.8 }} className="mx-auto mb-12 max-w-4xl overflow-hidden rounded-2xl border border-border/50 bg-card text-left">
+          <div className="border-b border-border/50 p-4 sm:px-5"><h2 className="text-xl font-semibold">{t.faqQuestionsTitle}</h2><p className="mt-1 text-sm text-muted-foreground">{t.faqPageSubtitle}</p></div>
+          <div className="divide-y divide-border/50">
+            {faqItems[lang].map(faq => <details key={faq.q} className="group px-4 sm:px-5"><summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 py-3 text-sm font-medium marker:content-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><span>{faq.q}</span><span aria-hidden="true" className="text-lg font-normal text-muted-foreground transition-transform group-open:rotate-45">+</span></summary><p className="pb-4 pr-8 text-sm leading-relaxed text-muted-foreground">{faq.a}</p></details>)}
+          </div>
+        </motion.section>
 
         <motion.div
           initial={{ opacity: 0 }}
