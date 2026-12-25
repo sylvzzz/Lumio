@@ -644,7 +644,7 @@ class ApiKeyConfig(BaseModel):
 
 class GmailSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
-    limit: int = Field(default=5, ge=1, le=10)
+    limit: int = Field(default=30, ge=1, le=30)
     page_token: str | None = Field(default=None, max_length=2000)
 
 

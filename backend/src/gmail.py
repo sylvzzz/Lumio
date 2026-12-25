@@ -152,7 +152,7 @@ def call(uid: str, tool: str, arguments: dict) -> dict:
         if not isinstance(query, str) or len(query) > 500:
             raise GmailError('gmail_invalid_query')
         page_token = arguments.get('pageToken')
-        arguments = {'query': query, 'pageSize': max(1, min(int(arguments.get('pageSize', 5)), 10)), 'view': 'THREAD_VIEW_MINIMAL'}
+        arguments = {'query': query, 'pageSize': max(1, min(int(arguments.get('pageSize', 5)), 50)), 'view': 'THREAD_VIEW_MINIMAL'}
         if isinstance(page_token, str) and page_token:
             arguments['pageToken'] = page_token[:2000]
     elif tool == 'get_thread':
@@ -209,12 +209,12 @@ def _email_item(message: dict, thread_id: str | None = None) -> dict:
 
 
 def search_threads(uid: str, query: str, limit: int = 5, page_token: str | None = None) -> dict:
-    args = {'query': query, 'pageSize': limit}
+    args = {'query': query, 'pageSize': max(1, min(int(limit), 50))}
     if page_token:
         args['pageToken'] = page_token
     raw = call(uid, 'search_threads', args)
     threads = []
-    for thread in (raw.get('threads') if isinstance(raw.get('threads'), list) else [])[:10]:
+    for thread in (raw.get('threads') if isinstance(raw.get('threads'), list) else [])[:50]:
         if not isinstance(thread, dict):
             continue
         thread_id = str(thread.get('id') or '')[:200]

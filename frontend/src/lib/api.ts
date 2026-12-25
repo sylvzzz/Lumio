@@ -265,7 +265,7 @@ export const api = {
     status: () => fetchJSON<GmailStatus>('/gmail/status/'),
     connect: () => { window.location.assign(`${API_BASE}/gmail/connect/`) },
     disconnect: () => mutate<void>('/gmail/disconnect/', 'POST'),
-    search: (query: string, limit = 10, page_token?: string) => mutate<{ threads: { thread_id: string; message_count: number; email: GmailEmail }[]; result_count_estimate: number | null; next_page_token: string | null }>('/gmail/search/', 'POST', { query, limit, page_token }),
+    search: (query: string, limit = 30, page_token?: string) => mutate<{ threads: { thread_id: string; message_count: number; email: GmailEmail }[]; result_count_estimate: number | null; next_page_token: string | null }>('/gmail/search/', 'POST', { query, limit, page_token }),
     recent: (includePreviews = true) => fetchJSON<{ emails: GmailEmail[]; unread_lower_bound: number }>(`/gmail/recent/?include_previews=${includePreviews}`),
     thread: (id: string, includeBody = false) => fetchJSON<{ thread_id: string; message_count: number; view_url: string | null; messages: (GmailEmail & { body?: string })[] }>(`/gmail/threads/${encodeURIComponent(id)}/?include_body=${includeBody}`),
   },

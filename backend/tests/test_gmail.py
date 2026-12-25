@@ -36,15 +36,22 @@ class GmailReadOnlyTests(unittest.TestCase):
                 gmail.call('synthetic-user', operation, {})
             self.assertEqual(error.exception.code, 'gmail_operation_not_allowed')
 
-    def test_search_is_bounded_and_only_calls_allowlisted_mcp_operation(self):
-        response = {'threads': [{'id': 'thread_1', 'messages': [{'id': 'msg_1', 'threadId': 'thread_1', 'subject': 'Exam', 'sender': 'Teacher', 'toRecipients': ['me@example.test'], 'ccRecipients': ['class@example.test'], 'snippet': 'Date'}]}], 'resultCountEstimate': 1}
+    def test_search_returns_thirty_threads_in_one_bounded_request(self):
+        response = {'threads': [{'id': f'thread_{i}', 'messageCount': 1, 'messages': [{'id': f'msg_{i}', 'threadId': f'thread_{i}', 'subject': 'Exam', 'sender': 'Teacher', 'toRecipients': ['me@example.test'], 'ccRecipients': ['class@example.test'], 'snippet': 'Date'}]} for i in range(30)], 'resultCountEstimate': 30}
         with patch.object(gmail, 'access_token', return_value='synthetic-token'), patch.object(gmail, '_call_mcp_async', return_value=response) as mcp_call:
-            result = gmail.search_threads('synthetic-user', 'subject:exam', 100)
+            result = gmail.search_threads('synthetic-user', 'subject:exam', 30)
         self.assertEqual(mcp_call.call_args.args[1], 'search_threads')
-        self.assertEqual(mcp_call.call_args.args[2]['pageSize'], 10)
-        self.assertEqual(result['threads'][0]['email']['thread_id'], 'thread_1')
+        self.assertEqual(mcp_call.call_args.args[2]['pageSize'], 30)
+        self.assertEqual(len(result['threads']), 30)
+        self.assertEqual(result['threads'][0]['email']['thread_id'], 'thread_0')
         self.assertEqual(result['threads'][0]['email']['to_recipients'], ['me@example.test'])
         self.assertEqual(gmail.ALLOWED_TOOLS, {'search_threads', 'get_thread', 'get_message'})
+
+    def test_mcp_page_size_never_exceeds_official_limit(self):
+        response = {'threads': [], 'resultCountEstimate': 0}
+        with patch.object(gmail, 'access_token', return_value='synthetic-token'), patch.object(gmail, '_call_mcp_async', return_value=response) as mcp_call:
+            gmail.search_threads('synthetic-user', 'in:inbox', 100)
+        self.assertEqual(mcp_call.call_args.args[2]['pageSize'], 50)
 
     def test_official_mcp_v2_client_uses_authenticated_streamable_http(self):
         calls = []

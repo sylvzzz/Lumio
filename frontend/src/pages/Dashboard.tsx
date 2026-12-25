@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { BicepsFlexed, Calendar, CheckSquare, FileText, Mail, StickyNote, Utensils, X } from 'lucide-react'
 import { api, type CalendarEvent, type Task, type Note, type Document, type FitnessDay } from '@/lib/api'
 import { Link } from 'react-router-dom'
 import { useT, useLang, useUser } from '@/hooks/useUser'
 import { localeOf, weekdayShorts } from '@/i18n'
+import { TypingDots } from '@/components/TypingDots'
 
 const localDay = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
 const localDayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -47,6 +48,7 @@ function WaterGlass({ amount, target }: { amount: number; target: number | null 
 }
 
 export function Dashboard() {
+  const reduceMotion = useReducedMotion()
   const t = useT()
   const lang = useLang()
   const { user } = useUser()
@@ -279,7 +281,7 @@ export function Dashboard() {
 
         {gmailWidgetEnabled && <section aria-label="Gmail" className="min-w-0 overflow-hidden rounded-2xl border border-border/50 bg-card lg:col-span-2">
           <div className="flex items-center justify-between gap-2 border-b border-border/50 p-3"><Link to="/inbox" className="flex min-w-0 items-center gap-2 text-sm font-medium hover:text-accent"><Mail className="size-4 shrink-0 text-red-500" /><span>Gmail</span></Link><button type="button" onClick={() => { localStorage.setItem('lumio-dashboard-gmail', 'false'); queryClient.removeQueries({ queryKey: ['gmail', 'recent'] }); setGmailWidgetEnabled(false) }} className="rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted">{lang === 'pt' ? 'Ocultar' : 'Hide'}</button></div>
-          <div className="p-3">{gmailStatus.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A verificar ligação…' : 'Checking connection…'}</p> : !gmailStatus.data?.connected ? <Link to="/settings#connected-apps" className="text-xs text-accent">{lang === 'pt' ? 'Ligar Gmail nas Definições' : 'Connect Gmail in Settings'}</Link> : gmailRecent.isLoading ? <p role="status" className="text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : gmailRecent.isError ? <p role="status" className="text-xs text-destructive">{lang === 'pt' ? 'Não foi possível carregar.' : 'Could not load Gmail.'}</p> : <>
+          <div className="p-3">{gmailStatus.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A verificar ligação…' : 'Checking connection…'}</p> : !gmailStatus.data?.connected ? <Link to="/settings#connected-apps" className="text-xs text-accent">{lang === 'pt' ? 'Ligar Gmail nas Definições' : 'Connect Gmail in Settings'}</Link> : gmailRecent.isLoading ? <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar emails' : 'Loading emails'}<TypingDots reduceMotion={!!reduceMotion} /></div> : gmailRecent.isError ? <p role="status" className="text-xs text-destructive">{lang === 'pt' ? 'Não foi possível carregar.' : 'Could not load Gmail.'}</p> : <>
             <p className="mb-2 text-[11px] text-muted-foreground">{lang === 'pt' ? `${gmailRecent.data?.unread_lower_bound ?? 0}+ por ler` : `${gmailRecent.data?.unread_lower_bound ?? 0}+ unread`}</p>
             {!gmailCountOnly && <div className="space-y-1.5">{gmailRecent.data?.emails.slice(0, 2).map(email => <Link key={email.thread_id} to="/inbox" className="block min-w-0 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/60"><p className="truncate text-[11px] text-muted-foreground">{email.sender}</p><p className="truncate text-xs font-medium">{email.subject}</p></Link>)}</div>}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-1"><Link to="/inbox" className="text-xs font-medium text-accent">{lang === 'pt' ? 'Abrir caixa de entrada' : 'Open inbox'}</Link><div className="flex items-center"><button type="button" onClick={() => { const next = !gmailCountOnly; setGmailCountOnly(next); localStorage.setItem('lumio-dashboard-gmail-count-only', String(next)) }} className="rounded-lg px-2 py-1 text-[10px] text-muted-foreground hover:bg-muted">{gmailCountOnly ? (lang === 'pt' ? 'Mostrar emails' : 'Show email') : (lang === 'pt' ? 'Só contagem' : 'Count only')}</button><button type="button" aria-label={lang === 'pt' ? 'Atualizar Gmail' : 'Refresh Gmail'} disabled={gmailRecent.isFetching} onClick={() => void gmailRecent.refetch()} className="rounded-lg px-2 py-1 text-[10px] text-muted-foreground hover:bg-muted disabled:opacity-50">{lang === 'pt' ? 'Atualizar' : 'Refresh'}</button></div></div>
