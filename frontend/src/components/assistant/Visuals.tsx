@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ArrowDown, CalendarDays, CheckCircle2, Circle, ExternalLink, Pencil, StickyNote } from 'lucide-react'
+import { ArrowDown, CalendarDays, CheckCircle2, Circle, Copy, ExternalLink, Mail, Paperclip, Pencil, StickyNote } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useNotes } from '@/hooks/use-notes'
 import { useTasks } from '@/hooks/use-tasks'
@@ -14,6 +14,30 @@ import { useAgentActions } from './use-agent-actions'
 import { useLabel } from './labels'
 
 export interface VisualProps { block: VisualBlock; chat: string; onSend: (text: string) => void }
+
+export function GmailResults({ block, onSend }: VisualProps) {
+  const l = useLabel()
+  if (block.type === 'connect_gmail') return <Section title={block.title || l('Ligar Gmail', 'Connect Gmail')}><p className="text-sm text-muted-foreground">{l('O Gmail não está ligado a esta conta.', 'Gmail is not connected to this account.')}</p><Link className="inline-flex min-h-10 items-center rounded-xl bg-accent px-4 text-sm font-medium text-accent-foreground" to="/settings#connected-apps">{l('Abrir Aplicações conectadas', 'Open Connected Apps')}</Link></Section>
+  return <Section title={block.title || (block.type === 'gmail_thread' ? l('Conversa de email', 'Email thread') : l('Resultados do Gmail', 'Gmail results'))}>
+    {!block.emails?.length ? <p className="text-sm text-muted-foreground">{l('Não foram encontrados emails.', 'No emails found.')}</p> : <div className="divide-y divide-border/50">{block.emails.map(email => {
+      const date = Date.parse(email.date)
+      const url = email.view_url || `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(email.thread_id)}`
+      return <article key={email.thread_id + email.id} className="min-w-0 py-3 first:pt-0 last:pb-0">
+        <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="truncate text-xs text-muted-foreground">{email.sender || l('Remetente desconhecido', 'Unknown sender')}</p><h4 className={`mt-0.5 break-words text-sm ${email.is_unread ? 'font-semibold' : 'font-medium'}`}>{email.subject || l('Sem assunto', 'No subject')}</h4></div><div className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">{email.has_attachments && <Paperclip className="size-3.5" aria-label={l('Tem anexos', 'Has attachments')} />}{Number.isFinite(date) ? new Date(date).toLocaleString() : ''}</div></div>
+        {email.snippet && <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">{email.snippet}</p>}
+        {!!email.attachments?.length && <p className="mt-1 break-words text-[11px] text-muted-foreground">{email.attachments.map(file => file.filename || file.mime_type).filter(Boolean).join(' · ')}</p>}
+        <div className="mt-2 flex flex-wrap gap-1.5"><a href={url} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10"><ExternalLink className="size-3.5" />{l('Abrir no Gmail', 'Open in Gmail')}</a><button type="button" className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs hover:bg-muted" onClick={() => onSend(`${l('Resume a conversa Gmail', 'Summarize the Gmail thread')} ${email.thread_id}`)}><Mail className="size-3.5" />{l('Resumir', 'Summarize')}</button><button type="button" className="inline-flex min-h-8 items-center rounded-lg px-2 text-xs hover:bg-muted" onClick={() => onSend(`${l('Mostra a conversa Gmail', 'Show the Gmail thread')} ${email.thread_id}`)}>{l('Ver conversa', 'View thread')}</button></div>
+      </article>
+    })}</div>}
+    {block.type === 'gmail_results' && block.next_page_token && <button type="button" className="min-h-9 rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10" onClick={() => onSend(l('Mostra mais resultados desta pesquisa Gmail.', 'Show more results from this Gmail search.'))}>{l('Ver mais resultados', 'Load more')}</button>}
+  </Section>
+}
+
+export function EmailReply({ block }: VisualProps) {
+  const l = useLabel()
+  const copy = async () => { try { await navigator.clipboard.writeText(block.text); } catch { /* clipboard may be unavailable in the current browser context */ } }
+  return <Section title={block.title || l('Sugestão de resposta', 'Suggested reply')}><p className="whitespace-pre-wrap break-words text-sm">{block.text}</p><button type="button" onClick={() => void copy()} className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-xs font-medium text-accent hover:bg-accent/10"><Copy className="size-3.5" />{l('Copiar texto', 'Copy text')}</button><p className="text-[11px] text-muted-foreground">{l('Esta resposta não foi enviada nem guardada como rascunho.', 'This reply was not sent or saved as a draft.')}</p></Section>
+}
 
 const paths = { note: 'notes', task: 'tasks', event: 'calendar', meal: 'fitness', meal_plan: 'fitness', shopping_list: 'fitness', training_plan: 'fitness', nutrition_goals: 'fitness', fitness_profile: 'settings', workout_template: 'fitness' }
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {

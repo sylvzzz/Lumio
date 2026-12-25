@@ -101,7 +101,7 @@ export interface Metrics {
   end: string
   daily: { label: string; value: number }[]
 }
-export const visualTypes = ['text', 'info_card', 'note_card', 'note_preview', 'document_preview', 'source_citation', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'available_slots', 'bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart', 'diagram', 'timeline', 'data_table', 'comparison_table', 'progress', 'kpi_card', 'workout_plan', 'meal_plan', 'shopping_list', 'form', 'quick_actions', 'nutrition_summary'] as const
+export const visualTypes = ['text', 'info_card', 'note_card', 'note_preview', 'document_preview', 'source_citation', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'available_slots', 'bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart', 'diagram', 'timeline', 'data_table', 'comparison_table', 'progress', 'kpi_card', 'workout_plan', 'meal_plan', 'shopping_list', 'form', 'quick_actions', 'nutrition_summary', 'gmail_results', 'gmail_thread', 'email_reply', 'connect_gmail'] as const
 export type VisualType = typeof visualTypes[number]
 export interface VisualBlock {
   type: VisualType
@@ -125,7 +125,13 @@ export interface VisualBlock {
   carbs_target_g?: number | null
   fat_g?: number
   fat_target_g?: number | null
+  thread_id?: string
+  emails?: GmailEmail[]
+  query?: string | null
+  next_page_token?: string | null
+  result_count_estimate?: number | null
 }
+export interface GmailEmail { id: string; thread_id: string; sender: string; subject: string; date: string; snippet: string; has_attachments: boolean; attachments?: { filename: string; mime_type: string }[]; is_unread: boolean; view_url?: string | null }
 export interface PlanBlock { type: 'confirmation' | 'action_result'; plan_id: string }
 export type Block = VisualBlock | PlanBlock
 
@@ -150,6 +156,9 @@ export function parseBlocks(raw: unknown): (Block | null)[] {
     if ((v.type === 'confirmation' || v.type === 'action_result') && uuid(v.plan_id)) return v as unknown as PlanBlock
     if (!visualTypes.includes(v.type as VisualType) || !string(v.title) || v.title.length > 200 || !string(v.text) || v.text.length > 4000 || !Array.isArray(v.refs) || v.refs.length > 50 || !v.refs.every(ref) || !strings(v.items) || v.items.length > 30 || v.items.some(item => item.length > 500) || !strings(v.columns) || v.columns.length > 8 || !Array.isArray(v.rows) || v.rows.length > 30 || !v.rows.every(row => strings(row) && row.length === (v.columns as string[]).length && row.every(cell => cell.length <= 500)) || (v.source_ids != null && (!Array.isArray(v.source_ids) || v.source_ids.length > 10 || !v.source_ids.every(id => Number.isInteger(id) && id >= 0 && id <= 9)))) return null
     if (v.date != null && !dateOnly(v.date)) return null
+    if (v.thread_id != null && (!string(v.thread_id) || !/^[A-Za-z0-9_-]{1,200}$/.test(v.thread_id))) return null
+    if (v.query != null && (!string(v.query) || v.query.length > 500) || v.next_page_token != null && (!string(v.next_page_token) || v.next_page_token.length > 2000) || v.result_count_estimate != null && (!count(v.result_count_estimate))) return null
+    if (['gmail_results', 'gmail_thread'].includes(v.type as string) && (!Array.isArray(v.emails) || v.emails.length > 10 || !v.emails.every(item => object(item) && string(item.id) && string(item.thread_id) && string(item.sender) && string(item.subject) && string(item.date) && string(item.snippet) && typeof item.has_attachments === 'boolean' && typeof item.is_unread === 'boolean' && (item.attachments == null || Array.isArray(item.attachments) && item.attachments.length <= 10 && item.attachments.every(file => object(file) && string(file.filename) && string(file.mime_type))) && (item.view_url == null || string(item.view_url) && /^https:\/\/mail\.google\.com\//.test(item.view_url))))) return null
     const chart = ['bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart'].includes(v.type as string)
     const chartSeries = Array.isArray(v.chart_series) && v.chart_series.length > 0 && v.chart_series.length <= 8 && v.chart_series.every(series => object(series) && string(series.name) && series.name.length <= 80 && Array.isArray(series.points) && series.points.length > 0 && series.points.length <= 90 && series.points.every(point => object(point) && string(point.label) && point.label.length <= 100 && typeof point.value === 'number' && Number.isFinite(point.value) && point.value >= 0 && point.value <= 100000000))
     if (chart && !chartSeries && !metric(v.metrics)) return null

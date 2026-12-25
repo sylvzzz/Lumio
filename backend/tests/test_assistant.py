@@ -18,9 +18,9 @@ from src.db import DB
 from src.assistant import plans
 from src.assistant.config import configure
 from src.assistant.context import budget_for, compact_summary, estimate_tokens, fit_messages, request_budget, request_tokens, search_original_messages
-from agent import persist_reply, run_agent, _tool_selection
+from agent import persist_reply, run_agent, _gmail_body_requested, _gmail_recent_query, _tool_selection
 from src.assistant.provider import InvalidProviderResponse, ProviderAdapter, TOOLS
-from src.assistant.schema import ActionInput, AgentReply, ComparisonInput, Decision, Period, ReadInput, StructuredMessage
+from src.assistant.schema import ActionInput, AgentReply, ComparisonInput, Component, Decision, Period, ReadInput, StructuredMessage
 from src.assistant.tools import availability, compare_periods, productivity, search_workspace
 
 ZONE = ZoneInfo('Europe/Lisbon')
@@ -68,6 +68,22 @@ class ContractTests(unittest.TestCase):
         cross_domain = _tool_selection('Cria um plano de treino e agenda no calendário para a próxima semana')
         self.assertTrue({'search_exercises', 'get_training_plans', 'find_workout_slots', 'availability', 'search_workspace'} <= cross_domain)
         self.assertIn('compare_periods', _tool_selection('Compara esta semana com a anterior'))
+        self.assertEqual(_tool_selection('Hi, how are you?'), set())
+        self.assertEqual(_tool_selection('Quanto me falta de proteína hoje?') & {'gmail_search', 'gmail_recent', 'gmail_thread', 'gmail_message'}, set())
+        email_tools = _tool_selection('Procura emails não lidos sobre o exame')
+        self.assertIn('gmail_recent', email_tools)
+        self.assertNotIn('search_workspace', email_tools)
+        self.assertIn('gmail_thread', _tool_selection('Resume o segundo email'))
+
+    def test_gmail_recent_dates_use_user_timezone_and_bodies_need_explicit_intent(self):
+        zone = ZoneInfo('Europe/Lisbon')
+        today = datetime.now(zone).date()
+        query = _gmail_recent_query('Que emails recebi hoje?', zone)
+        self.assertIn(f'after:{today:%Y/%m/%d}', query)
+        self.assertIn(f'before:{today + timedelta(days=1):%Y/%m/%d}', query)
+        self.assertIn('is:unread', _gmail_recent_query('emails não lidos', zone))
+        self.assertFalse(_gmail_body_requested('Quem enviou o email?'))
+        self.assertTrue(_gmail_body_requested('Resume este email'))
 
     def test_lumio_personality_is_compact_and_portuguese_is_european(self):
         from src.qwen import system_prompt
@@ -264,6 +280,27 @@ class WorkspaceTests(unittest.TestCase):
             self.other = db.login(f'{uuid4()}@test.invalid', None)
         with DB(self.user) as db:
             self.chat = db.create_chat('test')['chat_id']
+
+    def test_gmail_connection_row_is_user_isolated_by_rls(self):
+        with DB(self.user) as db:
+            db.save_gmail_connection('synthetic@example.test', 'synthetic-encrypted-token')
+            self.assertEqual(db.gmail_connection()['account_email'], 'synthetic@example.test')
+        with DB(self.other) as db:
+            self.assertIsNone(db.gmail_connection())
+        with DB(self.user) as db:
+            db.delete_gmail_connection()
+
+    def test_gmail_results_are_transient_in_chat_history(self):
+        email = {'id': 'synthetic-message', 'thread_id': 'synthetic-thread', 'sender': 'Tutor <tutor@example.test>', 'subject': 'Exam date', 'date': '2026-12-24T10:00:00+00:00', 'snippet': 'The exam is on 12 January.'}
+        components = [Component(type='gmail_results', title='Gmail results', query='subject:exam', emails=[email])]
+        response = persist_reply(self.user, self.chat, 'Find my exam email', AgentReply(text='Your exam is on 12 January.'), components, [], ZONE, 'en')
+        self.assertEqual(response['ai_response']['content'], 'Your exam is on 12 January.')
+        self.assertEqual(response['ai_response']['structured']['components'][0]['emails'][0]['id'], 'synthetic-message')
+        with DB(self.user) as db:
+            stored = db.get_chat(self.chat)['messages'][-1]
+        self.assertNotIn('12 January', stored['content'])
+        self.assertNotIn('synthetic-message', json.dumps(stored))
+        self.assertIsNone(stored['structured'])
 
     def prepare(self, *drafts):
         with DB(self.user) as db:

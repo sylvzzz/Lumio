@@ -117,6 +117,22 @@ class DB:
     def get_user(self) -> dict | None:
         return self.fetch_one(f"SELECT {self._USER_COLS} FROM users")
 
+    # -- optional read-only Gmail connection (ciphertext only) ------------
+    def gmail_connection(self) -> dict | None:
+        return self.fetch_one("SELECT account_email, status, encrypted_token FROM gmail_connections WHERE user_id = %s", [self.user_id])
+
+    def save_gmail_connection(self, email: str, encrypted_token: str) -> None:
+        self.execute("INSERT INTO gmail_connections (user_id, account_email, status, encrypted_token) VALUES (%s, %s, 'connected', %s) ON CONFLICT (user_id) DO UPDATE SET account_email = EXCLUDED.account_email, status = 'connected', encrypted_token = EXCLUDED.encrypted_token, updated_at = NOW()", [self.user_id, email, encrypted_token])
+
+    def update_gmail_token(self, encrypted_token: str) -> None:
+        self.execute("UPDATE gmail_connections SET encrypted_token = %s, status = 'connected', updated_at = NOW() WHERE user_id = %s", [encrypted_token, self.user_id])
+
+    def mark_gmail_reauth(self) -> None:
+        self.execute("UPDATE gmail_connections SET status = 'reauth_required', updated_at = NOW() WHERE user_id = %s", [self.user_id])
+
+    def delete_gmail_connection(self) -> None:
+        self.execute("DELETE FROM gmail_connections WHERE user_id = %s", [self.user_id])
+
     # -- session revocation (RLS-scoped) ---------------------------------
     # `password_updated_at` (or `created_at` while no password was ever set)
     # doubles as the session epoch: the session carries the value it was

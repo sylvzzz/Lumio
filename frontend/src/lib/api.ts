@@ -168,6 +168,8 @@ export interface AuthUser {
   email: string
   name?: string
 }
+export interface GmailStatus { configured: boolean; connected: boolean; reauth_required: boolean; email: string | null; scope: string | null }
+export interface GmailEmail { id: string; thread_id: string; sender: string; subject: string; date: string; snippet: string; has_attachments: boolean; attachments?: { filename: string; mime_type: string }[]; is_unread: boolean; view_url: string | null }
 
 export interface FoodResult { id: string; name: string; source_name?: string; serving_size: string; calories: number; protein_g: number; carbs_g: number; fat_g: number; portions?: { label: string; grams: number }[]; source?: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id?: string | null; favorite?: boolean }
 export interface MealEntry { id: string; eaten_at: string; meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'; food_name: string; quantity_g: number; calories: number; protein_g: number; carbs_g: number; fat_g: number; source: 'manual' | 'open_food_facts' | 'usda_fdc'; source_id: string | null }
@@ -259,6 +261,14 @@ async function readSSE(res: Response, onEvent: (event: string, data: any) => voi
 }
 
 export const api = {
+  gmail: {
+    status: () => fetchJSON<GmailStatus>('/gmail/status/'),
+    connect: () => { window.location.assign(`${API_BASE}/gmail/connect/`) },
+    disconnect: () => mutate<void>('/gmail/disconnect/', 'POST'),
+    search: (query: string, limit = 5) => mutate<{ threads: { thread_id: string; message_count: number; email: GmailEmail }[]; result_count_estimate: number | null; next_page_token: string | null }>('/gmail/search/', 'POST', { query, limit }),
+    recent: (includePreviews = true) => fetchJSON<{ emails: GmailEmail[]; unread_lower_bound: number }>(`/gmail/recent/?include_previews=${includePreviews}`),
+    thread: (id: string, includeBody = false) => fetchJSON<{ thread_id: string; message_count: number; view_url: string | null; messages: (GmailEmail & { body?: string })[] }>(`/gmail/threads/${encodeURIComponent(id)}/?include_body=${includeBody}`),
+  },
   auth: {
     me: () => fetchJSON<AuthUser>('/me', false),
     login: async (email: string, password: string): Promise<AuthUser> => {

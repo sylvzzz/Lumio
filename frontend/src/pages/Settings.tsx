@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Settings as SettingsIcon, User, Moon, Sun, Monitor, Globe, Key, Palette, Lock } from 'lucide-react'
+import { Settings as SettingsIcon, User, Moon, Sun, Monitor, Globe, Key, Palette, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useUser, useT } from '@/hooks/useUser'
 import { texts, type Lang } from '@/i18n'
 import { toast } from 'sonner'
@@ -243,6 +243,7 @@ export function Settings() {
         </motion.div>
 
         <FitnessPreferences />
+        <ConnectedApps />
 
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -449,6 +450,26 @@ export function Settings() {
       </div>
     </div>
   )
+}
+
+function ConnectedApps() {
+  const l = useLabel()
+  const queryClient = useQueryClient()
+  const [confirmConnect, setConfirmConnect] = useState(false)
+  const status = useQuery({ queryKey: ['gmail', 'status'], queryFn: api.gmail.status })
+  const disconnect = useMutation({ mutationFn: api.gmail.disconnect, onSuccess: () => { queryClient.setQueryData(['gmail', 'status'], (old: Awaited<ReturnType<typeof api.gmail.status>> | undefined) => old ? { ...old, connected: false, reauth_required: false, email: null } : old); queryClient.invalidateQueries({ queryKey: ['gmail'] }); toast.success(l('Gmail desligado', 'Gmail disconnected')) }, onError: () => toast.error(l('Não foi possível desligar o Gmail', 'Could not disconnect Gmail')) })
+  const data = status.data
+  return <section id="connected-apps" className="overflow-hidden rounded-2xl border border-border/50 bg-card">
+    <div className="flex items-center gap-2 border-b border-border/50 p-4"><ShieldCheck className="size-4 text-accent" /><div><h2 className="font-medium">{l('Aplicações conectadas', 'Connected Apps')}</h2><p className="mt-1 text-xs text-muted-foreground">{l('Liga serviços externos quando quiseres.', 'Connect external services when you choose.')}</p></div></div>
+    <div className="p-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-border/50 p-4">
+        <div className="flex min-w-0 gap-3"><div className="grid size-10 shrink-0 place-items-center rounded-xl bg-red-500/10 text-red-600"><Mail className="size-5" /></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium">Gmail</h3><span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">{l('Só leitura', 'Read only')}</span></div><p className="mt-1 max-w-xl text-sm text-muted-foreground">{l('Pesquisa, consulta e resume os teus emails através do Lumio. O Lumio não pode enviar, alterar ou eliminar emails.', 'Search, read and summarize email through Lumio. Lumio cannot send, change or delete email.')}</p>{data?.connected && <p className="mt-2 text-sm">{data.email}</p>}{data?.reauth_required && <p role="status" className="mt-2 text-sm text-amber-600">{l('A autorização expirou. Liga novamente.', 'Authorization expired. Reconnect Gmail.')}</p>}{!data?.configured && !status.isLoading && <p className="mt-2 text-xs text-muted-foreground">{l('A ligação ainda não está configurada.', 'Connection is not configured yet.')}</p>}</div></div>
+        {data?.connected ? <button type="button" disabled={disconnect.isPending} onClick={() => disconnect.mutate()} className="min-h-10 rounded-xl border border-border px-4 text-sm font-medium hover:bg-muted disabled:opacity-50">{disconnect.isPending ? l('A desligar…', 'Disconnecting…') : l('Desligar', 'Disconnect')}</button> : <button type="button" disabled={!data?.configured || status.isLoading} onClick={() => setConfirmConnect(true)} className="min-h-10 rounded-xl bg-accent px-4 text-sm font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50">{data?.reauth_required ? l('Ligar novamente', 'Reconnect') : l('Ligar Gmail', 'Connect Gmail')}</button>}
+      </div>
+      <div className="mt-3 space-y-2 text-xs text-muted-foreground"><p>{l('Se pedires uma análise, o texto necessário é enviado ao Groq para responder. O Groq não retém pedidos de inferência por omissão, mas pode guardar dados temporariamente até 30 dias para fiabilidade e prevenção de abuso; não os usa para treinar modelos. Podes revogar o acesso na tua conta Google.', 'If you request analysis, the necessary text is sent to Groq to answer. Groq does not retain inference requests by default, but may temporarily retain data for up to 30 days for reliability and abuse prevention; it does not use it to train models. You can revoke access in your Google Account.')}</p><p>{l('Os dados recebidos do Google são usados apenas para funcionalidades visíveis que pedes e em conformidade com a Política de Dados de Utilizador dos Serviços API Google, incluindo os requisitos de Utilização Limitada.', 'Google data is used only for visible features you request and handled under the Google API Services User Data Policy, including its Limited Use requirements.')}</p></div>
+    </div>
+    {confirmConnect && <div role="dialog" aria-modal="true" aria-labelledby="gmail-consent-title" className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClick={() => setConfirmConnect(false)}><div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl" onClick={event => event.stopPropagation()}><h3 id="gmail-consent-title" className="text-base font-semibold">{l('Ligar Gmail só para leitura?', 'Connect Gmail with read-only access?')}</h3><ul className="my-4 list-disc space-y-2 pl-5 text-sm text-muted-foreground"><li>{l('O Lumio pode pesquisar e ler emails e metadados de anexos.', 'Lumio can search and read emails and attachment metadata.')}</li><li>{l('Não pode enviar, responder, criar rascunhos, apagar ou alterar emails.', 'It cannot send, reply, create drafts, delete or change email.')}</li><li>{l('O conteúdo só é consultado quando pedires uma ação de email.', 'Content is accessed only when you request an email action.')}</li><li>{l('Quando pedires uma análise, o texto relevante é enviado ao Groq, o fornecedor de IA configurado. Podem aplicar-se as políticas de retenção do fornecedor.', 'When you request analysis, relevant email text is sent to Groq, Lumio’s configured AI provider. The provider’s retention policies may apply.')}</li></ul><p className="mb-4 text-xs text-muted-foreground">{l('O uso e a transferência de dados recebidos das APIs Google cumprem a Política de Dados de Utilizador dos Serviços API Google, incluindo os requisitos de Uso Limitado.', 'Use and transfer of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.')} <a className="underline underline-offset-2" href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">{l('Ler política', 'Read policy')}</a></p><div className="flex justify-end gap-2"><button type="button" className="min-h-10 rounded-xl px-4 text-sm hover:bg-muted" onClick={() => setConfirmConnect(false)}>{l('Cancelar', 'Cancel')}</button><button type="button" className="min-h-10 rounded-xl bg-accent px-4 text-sm font-medium text-accent-foreground" onClick={() => api.gmail.connect()}>{l('Continuar para Google', 'Continue to Google')}</button></div></div></div>}
+  </section>
 }
 
 function FitnessPreferences() {

@@ -88,6 +88,7 @@ class ApiTests(unittest.TestCase):
             'nutrients_per_100g': {'calories': 130, 'protein_g': 2.7, 'carbs_g': 28, 'fat_g': 0.3},
         })
         self.assertEqual(meal.status_code, 200, meal.text)
+
         self.assertEqual(float(meal.json()['calories']), 195)
         summary = self.client.get('/api/fitness/day/', params={'day': day}).json()
         self.assertEqual(summary['totals']['calories'], 195)
@@ -200,6 +201,16 @@ class ApiTests(unittest.TestCase):
         self.client.delete(f"/api/fitness/meals/{repeated.json()['id']}/")
         self.assertEqual(self.client.delete(f"/api/fitness/meals/{meal.json()['id']}/").status_code, 200)
         self.assertEqual(self.client.get('/api/fitness/day/', params={'day': day}).json()['meals'], [])
+
+    def test_gmail_stays_optional_without_affecting_lumio_login(self):
+        with patch.dict(os.environ, {'GMAIL_MCP_CLIENT_ID': '', 'GMAIL_MCP_CLIENT_SECRET': '', 'GMAIL_TOKEN_ENCRYPTION_KEY': ''}):
+            status = self.client.get('/api/gmail/status/')
+            self.assertEqual(status.status_code, 200, status.text)
+            self.assertFalse(status.json()['configured'])
+            self.assertFalse(status.json()['connected'])
+            unavailable = self.client.post('/api/gmail/search/', json={'query': 'subject:exam'})
+            self.assertEqual(unavailable.status_code, 503)
+            self.assertEqual(unavailable.json()['detail'], 'gmail_not_configured')
 
     def test_recipe_totals_logging_history_and_cross_user_isolation(self):
         day = datetime.now(ZoneInfo('Europe/Lisbon')).date().isoformat()

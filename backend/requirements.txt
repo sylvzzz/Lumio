@@ -19,3 +19,5 @@ argon2-cffi>=23.1.0
 zxcvbn>=4.5.0
 
 cryptography>=42
+
+mcp>=2.0.0,<3.0.0

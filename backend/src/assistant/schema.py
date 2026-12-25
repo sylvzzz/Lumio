@@ -297,13 +297,29 @@ class WorkoutSlotSearchInput(Contract):
     limit: int = Field(default=8, ge=1, le=24)
 
 
+class GmailSearchInput(Contract):
+    query: Annotated[str, Field(min_length=1, max_length=500)]
+    limit: int = Field(default=5, ge=1, le=10)
+    page_token: str | None = Field(default=None, max_length=2000)
+
+
+class GmailThreadInput(Contract):
+    thread_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{1,200}$')]
+    include_body: bool = False
+
+
+class GmailMessageInput(Contract):
+    message_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{1,200}$')]
+    include_body: bool = False
+
+
 class Ref(Contract):
     kind: Kind
     id: UUID
 
 
 class VisualRequest(Contract):
-    type: Literal['text', 'info_card', 'note_card', 'note_preview', 'document_preview', 'source_citation', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'available_slots', 'bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart', 'diagram', 'timeline', 'data_table', 'comparison_table', 'progress', 'kpi_card', 'workout_plan', 'meal_plan', 'shopping_list', 'form', 'quick_actions', 'nutrition_summary']
+    type: Literal['text', 'info_card', 'note_card', 'note_preview', 'document_preview', 'source_citation', 'task_card', 'task_list', 'checklist', 'event_card', 'calendar_view', 'agenda_view', 'available_slots', 'bar_chart', 'line_chart', 'area_chart', 'pie_chart', 'donut_chart', 'diagram', 'timeline', 'data_table', 'comparison_table', 'progress', 'kpi_card', 'workout_plan', 'meal_plan', 'shopping_list', 'form', 'quick_actions', 'nutrition_summary', 'gmail_results', 'gmail_thread', 'email_reply', 'connect_gmail']
     title: Annotated[str, Field(max_length=200)] = ''
     text: Annotated[str, Field(max_length=4000)] = ''
     refs: list[Ref] = Field(default_factory=list, max_length=50)
@@ -312,12 +328,35 @@ class VisualRequest(Contract):
     items: list[Annotated[str, Field(max_length=500)]] = Field(default_factory=list, max_length=30)
     columns: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=8)
     rows: list[list[str]] = Field(default_factory=list, max_length=30)
+    thread_id: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_-]{1,200}$')
+    query: str | None = Field(default=None, max_length=500)
+    next_page_token: str | None = Field(default=None, max_length=2000)
+    result_count_estimate: int | None = Field(default=None, ge=0)
 
     @model_validator(mode='after')
     def validate_rows(self):
         if any(len(row) != len(self.columns) or any(len(cell) > 500 for cell in row) for row in self.rows):
             raise ValueError('Invalid table dimensions')
         return self
+
+
+class GmailAttachmentItem(Contract):
+    filename: Annotated[str, Field(max_length=200)] = ''
+    mime_type: Annotated[str, Field(max_length=120)] = ''
+
+
+class GmailEmailItem(Contract):
+    id: Annotated[str, Field(min_length=1, max_length=200)]
+    thread_id: Annotated[str, Field(min_length=1, max_length=200)]
+    sender: Annotated[str, Field(max_length=300)] = ''
+    subject: Annotated[str, Field(max_length=300)] = ''
+    date: Annotated[str, Field(max_length=80)] = ''
+    snippet: Annotated[str, Field(max_length=350)] = ''
+    has_attachments: bool = False
+    attachments: list[GmailAttachmentItem] = Field(default_factory=list, max_length=10)
+    is_unread: bool = False
+    view_url: Annotated[str, Field(max_length=500)] | None = None
+    body: Annotated[str, Field(max_length=2500)] | None = None
 
 
 class AgentReply(Contract):
@@ -394,6 +433,7 @@ class Component(VisualRequest):
     carbs_target_g: float | None = Field(default=None, gt=0, le=20000)
     fat_g: float | None = Field(default=None, ge=0, le=10000)
     fat_target_g: float | None = Field(default=None, gt=0, le=10000)
+    emails: list[GmailEmailItem] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode='after')
     def validate_component_data(self):

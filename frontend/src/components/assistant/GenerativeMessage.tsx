@@ -4,7 +4,7 @@ import { TypingDots } from '@/components/TypingDots'
 import type { LocalMessage } from '@/hooks/use-chat-composer'
 import { parseBlocks, type VisualType } from '@/lib/assistant'
 import { PlanCard } from './PlanCard'
-import { AvailableSlots, CalendarBlock, Chart, DataChart, EntityList, Form, Information, KPI, NutritionSummary, Planning, ResourcePreview, Table, type VisualProps } from './Visuals'
+import { AvailableSlots, CalendarBlock, Chart, DataChart, EmailReply, GmailResults, EntityList, Form, Information, KPI, NutritionSummary, Planning, ResourcePreview, Table, type VisualProps } from './Visuals'
 import { useLabel } from './labels'
 
 const registry: Record<VisualType, ComponentType<VisualProps>> = {
@@ -15,6 +15,7 @@ const registry: Record<VisualType, ComponentType<VisualProps>> = {
   diagram: Planning, timeline: Planning, data_table: Table, comparison_table: Table, form: Form, nutrition_summary: NutritionSummary,
   workout_plan: ResourcePreview, meal_plan: ResourcePreview, shopping_list: ResourcePreview, kpi_card: KPI,
   note_preview: EntityList, document_preview: ResourcePreview, source_citation: ResourcePreview, quick_actions: Planning,
+  gmail_results: GmailResults, gmail_thread: GmailResults, email_reply: EmailReply, connect_gmail: GmailResults,
 }
 
 export function GenerativeMessage({ message, onSend, reduceMotion }: { message: LocalMessage; onSend: (text: string) => void; reduceMotion: boolean }) {

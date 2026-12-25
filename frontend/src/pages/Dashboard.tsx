@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { BicepsFlexed, Calendar, CheckSquare, FileText, StickyNote, Utensils, X } from 'lucide-react'
+import { BicepsFlexed, Calendar, CheckSquare, FileText, Mail, StickyNote, Utensils, X } from 'lucide-react'
 import { api, type CalendarEvent, type Task, type Note, type Document, type FitnessDay } from '@/lib/api'
 import { Link } from 'react-router-dom'
 import { useT, useLang, useUser } from '@/hooks/useUser'
@@ -63,6 +63,8 @@ export function Dashboard() {
   const [fitnessHidden, setFitnessHidden] = useState(() => localStorage.getItem('lumio-dashboard-fitness-hidden') === 'true')
   const [fitnessWidgetsHidden, setFitnessWidgetsHidden] = useState<string[]>(() => { try { const saved = JSON.parse(localStorage.getItem('lumio-dashboard-fitness-widgets-hidden') || '[]'); return Array.isArray(saved) ? saved : [] } catch { return [] } })
   const [fitnessCustomize, setFitnessCustomize] = useState(false)
+  const [gmailWidgetEnabled, setGmailWidgetEnabled] = useState(() => localStorage.getItem('lumio-dashboard-gmail') === 'true')
+  const [gmailCountOnly, setGmailCountOnly] = useState(() => localStorage.getItem('lumio-dashboard-gmail-count-only') === 'true')
   const queryClient = useQueryClient()
   const fitnessDay = localDay()
   const fitness = useQuery({ queryKey: ['fitness', 'day', fitnessDay], queryFn: () => api.fitness.day(fitnessDay), enabled: !fitnessHidden, staleTime: 60_000 })
@@ -71,6 +73,8 @@ export function Dashboard() {
   const water = useQuery({ queryKey: ['fitness', 'water', fitnessDay], queryFn: () => api.fitness.waterDay(fitnessDay), enabled: !fitnessHidden, staleTime: 60_000 })
   const activeWorkout = useQuery({ queryKey: ['fitness', 'active-workout'], queryFn: api.fitness.activeWorkout, enabled: !fitnessHidden, staleTime: 30_000 })
   const workouts = useQuery({ queryKey: ['fitness', 'workouts'], queryFn: api.fitness.workouts, enabled: !fitnessHidden, staleTime: 60_000 })
+  const gmailStatus = useQuery({ queryKey: ['gmail', 'status'], queryFn: api.gmail.status, enabled: gmailWidgetEnabled, staleTime: 300_000, refetchOnWindowFocus: false })
+  const gmailRecent = useQuery({ queryKey: ['gmail', 'recent', gmailCountOnly], queryFn: () => api.gmail.recent(!gmailCountOnly), enabled: gmailWidgetEnabled && !!gmailStatus.data?.connected, staleTime: 300_000, refetchOnWindowFocus: false })
   const quickWater = useMutation({ mutationFn: () => api.fitness.addWater(250), onMutate: async () => { const key = ['fitness', 'water', fitnessDay] as const; await queryClient.cancelQueries({ queryKey: key }); const previous = queryClient.getQueryData<Awaited<ReturnType<typeof api.fitness.waterDay>>>(key); if (previous) queryClient.setQueryData(key, { ...previous, total_ml: previous.total_ml + 250, entries: [...previous.entries, { id: 'optimistic-water', logged_at: new Date().toISOString(), amount_ml: 250 }] }); return { key, previous } }, onError: (_error, _variables, context) => { if (context?.previous) queryClient.setQueryData(context.key, context.previous) }, onSettled: () => queryClient.invalidateQueries({ queryKey: ['fitness', 'water', fitnessDay] }) })
 
   const hideFitness = () => {
@@ -278,6 +282,13 @@ export function Dashboard() {
         </div>}
       </motion.section>}
       {fitnessHidden && <button onClick={showFitness} className="mt-3 min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{lang === 'pt' ? 'Mostrar resumo Fitness' : 'Show Fitness summary'}</button>}
+
+      <section className="mt-4 rounded-2xl border border-border/50 bg-card p-3 sm:p-4">
+        {!gmailWidgetEnabled ? <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Gmail</h2><p className="mt-1 text-xs text-muted-foreground">{lang === 'pt' ? 'Widget opcional. Só mostra emails depois de o ativares.' : 'Optional widget. Email appears only after you enable it.'}</p></div><button type="button" onClick={() => { localStorage.setItem('lumio-dashboard-gmail', 'true'); setGmailWidgetEnabled(true) }} className="min-h-10 rounded-xl border border-border px-3 text-sm hover:bg-muted">{lang === 'pt' ? 'Ativar widget' : 'Enable widget'}</button></div> : <>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-2 text-sm font-semibold"><Mail className="size-4 text-accent" />Gmail</h2><div className="flex gap-1"><button type="button" onClick={() => { const next = !gmailCountOnly; setGmailCountOnly(next); localStorage.setItem('lumio-dashboard-gmail-count-only', String(next)) }} className="min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted">{gmailCountOnly ? (lang === 'pt' ? 'Mostrar prévias' : 'Show previews') : (lang === 'pt' ? 'Só contagem' : 'Count only')}</button><button type="button" disabled={gmailRecent.isFetching} onClick={() => void gmailRecent.refetch()} className="min-h-9 rounded-lg px-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-50">{lang === 'pt' ? 'Atualizar' : 'Refresh'}</button><button type="button" onClick={() => { localStorage.removeItem('lumio-dashboard-gmail'); queryClient.removeQueries({ queryKey: ['gmail'] }); setGmailWidgetEnabled(false) }} className="min-h-9 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted">{lang === 'pt' ? 'Ocultar' : 'Hide'}</button></div></div>
+          {gmailStatus.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A verificar ligação…' : 'Checking connection…'}</p> : !gmailStatus.data?.connected ? <Link to="/settings#connected-apps" className="text-sm text-accent">{lang === 'pt' ? 'Ligar Gmail nas Definições' : 'Connect Gmail in Settings'}</Link> : gmailRecent.isLoading ? <p className="text-xs text-muted-foreground">{lang === 'pt' ? 'A carregar…' : 'Loading…'}</p> : gmailRecent.isError ? <p role="status" className="text-xs text-muted-foreground">{lang === 'pt' ? 'Não foi possível atualizar o Gmail.' : 'Could not refresh Gmail.'}</p> : <><p className="text-sm">{lang === 'pt' ? `Pelo menos ${gmailRecent.data?.unread_lower_bound ?? 0} por ler` : `At least ${gmailRecent.data?.unread_lower_bound ?? 0} unread`}</p>{!gmailCountOnly && <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{gmailRecent.data?.emails.slice(0, 3).map(email => <a key={email.thread_id} href={email.view_url || `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(email.thread_id)}`} target="_blank" rel="noreferrer" className="min-w-0 rounded-xl border border-border/50 p-3 hover:bg-muted/40"><p className="truncate text-xs text-muted-foreground">{email.sender}</p><p className="mt-1 truncate text-sm font-medium">{email.subject}</p><p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{email.snippet}</p></a>)}</div>}</>}
+        </>}
+      </section>
 
       <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         <section aria-label={lang === 'pt' ? 'Para ti' : 'For you'} className="min-w-0 overflow-hidden rounded-2xl border border-accent/25 bg-accent/[0.04]">

@@ -2,6 +2,7 @@
 import json
 import logging
 import math
+import httpx
 from queue import Queue, Empty
 import os
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
@@ -38,6 +39,7 @@ from src.models import MinimalSource
 from src.qwen import Model
 from src.rag import RAG
 from src.paths import DATA_ROOT
+from src import gmail
 
 from authlib.integrations.starlette_client import OAuth
 from starlette.middleware.sessions import SessionMiddleware
@@ -66,6 +68,7 @@ if OPEN_SIGNUP:
     print("WARNING: ALLOWED_EMAILS is empty -> any email can create an account.", flush=True)
 OAUTH_REDIRECT_URI = os.environ["OAUTH_REDIRECT_URI"]
 PUBLIC_PATHS = {"/login", "/auth/callback", "/auth/login", "/auth/register", "/auth/password-strength", "/status"}
+PUBLIC_PATHS.add('/gmail/oauth/callback')
 
 ALLOWED_SUFFIXES = (".pdf", ".docx", ".md", ".txt")
 
@@ -449,6 +452,7 @@ class RateLimiter:
 
 chat_limiter = RateLimiter(max_calls=20, window_s=60)
 food_search_limiter = RateLimiter(max_calls=30, window_s=60)
+gmail_limiter = RateLimiter(max_calls=30, window_s=60)
 
 _chat_slots: dict[str, threading.Semaphore] = defaultdict(lambda: threading.Semaphore(2))
 
@@ -462,6 +466,12 @@ def limit_chat(request: Request):
 
 def limit_food_search(request: Request):
     wait = food_search_limiter.check(_uid(request))
+    if wait:
+        raise HTTPException(429, "too_many_requests", headers={"Retry-After": str(wait)})
+
+
+def limit_gmail(request: Request):
+    wait = gmail_limiter.check(_uid(request))
     if wait:
         raise HTTPException(429, "too_many_requests", headers={"Retry-After": str(wait)})
 
@@ -632,6 +642,12 @@ class ApiKeyConfig(BaseModel):
     api_key: str
 
 
+class GmailSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=5, ge=1, le=10)
+    page_token: str | None = Field(default=None, max_length=2000)
+
+
 # AUTH
 
 oauth = OAuth()
@@ -642,6 +658,20 @@ oauth.register(
     client_secret=os.environ["GOOGLE_CLIENT_SECRET"],
     client_kwargs={"scope": "openid email profile"},
 )
+
+GMAIL_REDIRECT_URI = os.getenv(
+    'GMAIL_MCP_REDIRECT_URI',
+    OAUTH_REDIRECT_URI.rsplit('/auth/callback', 1)[0] + '/gmail/oauth/callback',
+)
+gmail_oauth = OAuth()
+if os.getenv('GMAIL_MCP_CLIENT_ID') and os.getenv('GMAIL_MCP_CLIENT_SECRET'):
+    gmail_oauth.register(
+        name='gmail',
+        server_metadata_url='https://accounts.google.com/.well-known/openid-configuration',
+        client_id=os.environ['GMAIL_MCP_CLIENT_ID'],
+        client_secret=os.environ['GMAIL_MCP_CLIENT_SECRET'],
+        client_kwargs={'scope': gmail.GMAIL_SCOPE, 'code_challenge_method': 'S256'},
+    )
 
 @app.get("/login")
 async def login(request: Request):
@@ -666,6 +696,116 @@ async def auth_callback(request: Request):
         return RedirectResponse("/auth-error?reason=failed")
     _start_session(request, user_id, email, info.get("name"))
     return RedirectResponse("/")
+
+
+@app.get('/gmail/status/')
+def gmail_status(request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    with DB(_uid(request)) as db:
+        connection = db.gmail_connection()
+    return {
+        'configured': gmail.configured(),
+        'connected': bool(connection and connection['status'] == 'connected'),
+        'reauth_required': bool(connection and connection['status'] == 'reauth_required'),
+        'email': connection['account_email'] if connection else None,
+        'scope': gmail.GMAIL_SCOPE if connection else None,
+    }
+
+
+@app.get('/gmail/connect/')
+async def gmail_connect(request: Request):
+    uid = _uid(request)
+    if not gmail.configured() or not hasattr(gmail_oauth, 'gmail'):
+        raise HTTPException(503, 'gmail_not_configured')
+    request.session['gmail_connect_user_id'] = uid
+    return await gmail_oauth.gmail.authorize_redirect(
+        request, GMAIL_REDIRECT_URI, access_type='offline', prompt='consent',
+    )
+
+
+@app.get('/gmail/oauth/callback')
+async def gmail_oauth_callback(request: Request):
+    user = request.session.get('user') or {}
+    uid = user.get('id')
+    if not uid or request.session.pop('gmail_connect_user_id', None) != uid or not hasattr(gmail_oauth, 'gmail'):
+        return RedirectResponse('/settings?gmail=failed', status_code=303)
+    try:
+        token = await gmail_oauth.gmail.authorize_access_token(request)
+        scope = token.get('scope', '')
+        scopes = set(scope.split()) if isinstance(scope, str) else set(scope or [])
+        if scopes != {gmail.GMAIL_SCOPE} or not token.get('refresh_token'):
+            return RedirectResponse('/settings?gmail=failed', status_code=303)
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                'https://gmail.googleapis.com/gmail/v1/users/me/profile',
+                headers={'Authorization': f"Bearer {token['access_token']}"},
+            )
+            response.raise_for_status()
+            email = str(response.json().get('emailAddress') or '').strip().lower()
+        if not email or len(email) > 320:
+            return RedirectResponse('/settings?gmail=failed', status_code=303)
+        stored = {
+            'access_token': token['access_token'],
+            'refresh_token': token['refresh_token'],
+            'expires_at': (datetime.now(timezone.utc) + timedelta(seconds=int(token.get('expires_in', 3600)))).timestamp(),
+            'scope': gmail.GMAIL_SCOPE,
+        }
+        with DB(uid) as db:
+            db.save_gmail_connection(email, gmail.encrypt_token(stored))
+    except Exception:
+        # OAuth and Google exceptions may include sensitive response material.
+        return RedirectResponse('/settings?gmail=failed', status_code=303)
+    return RedirectResponse('/settings?gmail=connected#connected-apps', status_code=303)
+
+
+@app.post('/gmail/disconnect/')
+def gmail_disconnect(request: Request):
+    uid = _uid(request)
+    with DB(uid) as db:
+        connection = db.gmail_connection()
+    if connection:
+        try:
+            token = gmail.decrypt_token(connection['encrypted_token'])
+            access = token.get('refresh_token') or token.get('access_token')
+            if access:
+                httpx.post('https://oauth2.googleapis.com/revoke', data={'token': access}, timeout=10, follow_redirects=False)
+        except Exception:
+            pass
+        with DB(uid) as db:
+            db.delete_gmail_connection()
+    return {}
+
+
+def _gmail_error(exc: gmail.GmailError) -> HTTPException:
+    status = 503 if exc.code in ('gmail_not_configured', 'gmail_unavailable') else 429 if exc.code == 'gmail_rate_limited' else 409 if exc.code == 'gmail_reauth_required' else 401 if exc.code == 'gmail_not_connected' else 400
+    return HTTPException(status, exc.code, headers={'Retry-After': '60'} if status == 429 else None)
+
+
+@app.post('/gmail/search/', dependencies=[Depends(limit_gmail)])
+def gmail_search(body: GmailSearchRequest, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return gmail.search_threads(_uid(request), body.query, body.limit, body.page_token)
+    except gmail.GmailError as exc:
+        raise _gmail_error(exc) from exc
+
+
+@app.get('/gmail/recent/', dependencies=[Depends(limit_gmail)])
+def gmail_recent(request: Request, response: Response, include_previews: bool = True):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return gmail.recent(_uid(request), include_previews)
+    except gmail.GmailError as exc:
+        raise _gmail_error(exc) from exc
+
+
+@app.get('/gmail/threads/{thread_id}/', dependencies=[Depends(limit_gmail)])
+def gmail_thread(request: Request, thread_id: str, response: Response, include_body: bool = False):
+    response.headers['Cache-Control'] = 'no-store'
+    try:
+        return gmail.get_thread(_uid(request), thread_id, include_body)
+    except gmail.GmailError as exc:
+        raise _gmail_error(exc) from exc
 
 def _drop_unverified_password(db: DB, email: str) -> None:
     """Open signup: a password on an account never linked to Google was set without
