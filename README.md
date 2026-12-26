@@ -14,6 +14,39 @@ Instead of switching between multiple apps, you can ask Lumio to find an email, 
 | --- | --- |
 | ![Dark mode](img/dark.png) | ![Light mode](img/light.png) |
 
+## Table of contents
+
+- [Features](#features)
+  - [Agentic AI](#agentic-ai)
+  - [Fitness & nutrition](#fitness--nutrition)
+  - [Gmail inbox](#gmail-inbox)
+  - [Workspace and personalization](#workspace-and-personalization)
+- [Architecture](#architecture)
+  - [Tech stack](#tech-stack)
+  - [Backend overview](#backend-overview)
+- [How the agent works](#how-the-agent-works)
+  - [1. Retrieval-augmented generation (RAG)](#1-retrieval-augmented-generation-rag)
+  - [2. Tool calling](#2-tool-calling)
+  - [3. Approval-gated actions and Generative UI](#3-approval-gated-actions-and-generative-ui)
+- [Gmail MCP integration](#gmail-mcp-integration)
+- [Getting started](#getting-started)
+  - [Prerequisites](#prerequisites)
+  - [1. Clone the repository](#1-clone-the-repository)
+  - [2. Create database secrets](#2-create-database-secrets)
+  - [3. Configure the backend](#3-configure-the-backend)
+  - [4. Start Lumio](#4-start-lumio)
+  - [5. Optional: enable Gmail](#5-optional-enable-gmail)
+- [Infrastructure and deployment](#infrastructure-and-deployment)
+  - [Docker Compose services](#docker-compose-services)
+  - [Commands](#commands)
+  - [Google Cloud deployment](#google-cloud-deployment)
+- [API overview](#api-overview)
+- [Project structure](#project-structure)
+- [Development and validation](#development-and-validation)
+- [Known limitations](#known-limitations)
+- [Further reading](#further-reading)
+- [Contributing](#contributing)
+
 ## Features
 
 ### Agentic AI
