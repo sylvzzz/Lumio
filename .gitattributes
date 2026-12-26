@@ -1,2 +1,2 @@
 # Exclude exercise catalogue seed data from GitHub language statistics.
-database/migrations/ -linguist-detectable
+database/migrations/** -linguist-detectable
