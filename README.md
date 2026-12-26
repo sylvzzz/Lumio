@@ -1,101 +1,217 @@
 # Lumio
 
-Your personal AI workspace: notes, documents, calendar and tasks in one place, with a RAG-powered assistant that answers questions about your own content.
+**Your personal AI workspace for productivity, fitness and email.** Lumio brings your notes, documents, tasks, calendar, Gmail inbox, nutrition and workouts together in one Apple-inspired interface, with an agentic AI assistant that can retrieve information, use tools and help you take action across the workspace.
 
-> **Note:** this is a personal project and is still in development. You're welcome to use it, test it and, if you're interested, contribute with a PR.
->
-> Lumio supports English and Portuguese. Retrieval uses **BM25** (keyword search), so a question written in a different language from the document may not find it: BM25 looks for the exact words of the question, not for similar meanings. Ask in the language of your files for best results.
+Instead of switching between multiple apps, you can ask Lumio to find an email, answer a question about a document, review your weekly activity or plan a training session around your calendar — all from the same conversation.
 
-Lumio brings your productivity tools together into one clean, Apple-inspired workspace. It centralizes your notes, documents, calendar and tasks, and pairs them with an assistant that answers questions, summarizes and helps you stay on top of your day.
+[See Lumio in action](https://sylvzzz.dev)
 
-[Watch Lumio here](https://sylvzzz.dev)
+> Lumio is a personal, self-hostable project under active development. Contributions, feedback and pull requests are welcome. The interface supports English and Portuguese.
 
 ## Screenshots
 
-| Dark | Light |
+| Dark mode | Light mode |
 | --- | --- |
 | ![Dark mode](img/dark.png) | ![Light mode](img/light.png) |
 
 ## Features
 
-- **Notes, documents, calendar and tasks** in a single workspace, with a global search
-- **AI workspace agent** available as a side panel on every page and on its own page:
-  - answers questions using documents and workspace data, with BM25 retrieval for document excerpts
-  - searches notes, tasks and events, checks availability and calculates task productivity
-  - prepares editable, multi-action proposals and executes selected changes only after explicit confirmation
-  - renders live workspace cards, calendars, charts, checklists, timelines and forms in conversations
-  - reports operational progress through SSE, persists structured responses and supports confirmed undo
-- **Documents**: upload `.pdf`, `.docx`, `.md` and `.txt` files, organize them in folders, preview and download them
-- **Calendar**: create, edit and delete events, including all-day events and time zones
-- **Tasks**: pending and completed lists, priorities and due dates
-- **Google login** with an allow-list of authorized emails
-- **Landing page** for visitors and an **onboarding** on first use
-- **Settings**
-  - Profile: name, age and gender
-  - Appearance: light, dark or system theme
-  - Language: Portuguese or English
-  - API key: choose your provider (Groq, OpenAI or DeepSeek) and update your encrypted, user-specific key at any time
-- **Inbox**: placeholder page for now, email integration is not implemented yet
+### Agentic AI
 
-## How it works
+- A persistent AI assistant available on its own page and in a side panel throughout the workspace.
+- Retrieval-augmented generation (RAG) over uploaded documents and Lumio's shared knowledge base, with source references.
+- Typed tools to search workspace records, check calendar availability, analyze task productivity, look up foods and exercises, read fitness history and search a connected Gmail inbox.
+- Multi-step workflows: for example, search for exercises, prepare a training plan, find free calendar slots and propose scheduling the workouts.
+- Editable action proposals with explicit confirmation, individual execution results and undo for supported actions. The model cannot directly mutate workspace records.
+- Generative UI: interactive cards, calendars, charts, checklists, meal and training plan previews, and confirmation forms rendered inside the conversation.
+- Streaming operational feedback, persistent conversations, context budgeting and summaries for longer chats.
+- Bring your own AI provider: Groq, OpenAI or DeepSeek through their OpenAI-compatible APIs.
 
+### Fitness & nutrition
+
+- **Food diary:** log meals and portions, track daily calories and macronutrients, save favorite foods, add custom foods and reuse previous meals or recipes.
+- **Food search:** a bundled USDA SR Legacy catalogue, Open Food Facts and optional USDA FoodData Central API results.
+- **Meal planning:** create multi-day meal plans, mark planned meals as consumed and generate shopping lists with editable items and a linked note when requested.
+- **Workout tracking:** browse and filter a curated exercise catalogue, create custom exercises, start live workouts and log sets, repetitions, weights and other exercise metrics.
+- **Training:** save reusable workout templates, build multi-week training programs, review completed workout history and schedule sessions in Lumio's calendar with conflict checks.
+- **Progress and wellbeing:** optional fitness profile and goals, nutrition history, weight logging, hydration tracking and progress views.
+- **AI-assisted fitness:** use the assistant to find verified foods/exercises, review recorded progress and propose changes to meal plans, workout templates and training programs. Nutrient totals are calculated by the backend from saved food data rather than invented by the model.
+
+### Gmail inbox
+
+- Connect a Google mailbox independently from your Lumio login through **Settings → Connected Apps**.
+- Browse Inbox, Unread and All mail; search with Gmail query syntax, paginate results, open threads and read plain-text messages.
+- View sender, recipients, subject, dates, unread status, attachment metadata and links to the original message in Gmail where available.
+- Ask Lumio to find or summarize emails, suggest reply text to copy, or propose a related Lumio task, note or calendar event.
+- Read-only integration using Google's hosted Gmail **Model Context Protocol (MCP)** service. Lumio never sends, drafts, deletes or modifies Gmail messages.
+
+### Workspace and personalization
+
+- **Dashboard:** an overview of your workspace and daily activity.
+- **Notes:** create, edit, pin and delete personal notes.
+- **Documents:** upload, organize in folders, preview and download PDF, DOCX, Markdown and text files.
+- **Calendar:** internal calendar with timed and all-day events, time zones and linked fitness sessions.
+- **Tasks:** manage priorities, due dates, pending and completed tasks.
+- **Global search**, Google sign-in or email/password authentication, first-use onboarding, editable profile, light/dark/system themes and English/Portuguese localization.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Browser[Browser] -->|HTTPS :443| Proxy[nginx reverse proxy]
+    Proxy -->|App| Frontend[React SPA :80]
+    Proxy -->|/api + SSE| API[FastAPI :8000]
+    API --> DB[(PostgreSQL :5432)]
+    API --> Files[(Per-user files and BM25 indexes)]
+    API --> Agent[Workspace agent]
+    Agent -->|Typed workspace tools| DB
+    Agent -->|Retrieval| Files
+    Agent -->|OpenAI-compatible API| LLM[Groq / OpenAI / DeepSeek]
+    API --> Gmail[Read-only Gmail MCP client]
+    Agent --> Gmail
+    Gmail -->|OAuth bearer token / MCP| Google[Hosted Gmail MCP]
+    API --> Food[Food data providers]
+    Adminer[Adminer :8080 - localhost only] --> DB
 ```
-Browser ──▶ nginx (HTTPS :443) ──┬──▶ React app (static :80)
-                                  └──/api──▶ FastAPI (:8000) ──▶ PostgreSQL
-                                                    │
-                                                    ├──▶ BM25 index (per user, on disk)
-                                                    └──▶ LLM provider (Groq / OpenAI / DeepSeek)
-```
 
-1. You sign in with Google. Only emails listed in `ALLOWED_EMAILS` are accepted.
-2. Notes, tasks, events and chats are stored in **PostgreSQL**. Every query runs under **row-level security**, so each user only sees their own rows.
-3. Uploaded documents are split into chunks and indexed with **BM25**. Each user has their own files and index, plus a small shared knowledge base about how to use Lumio.
-4. The backend classifies the request before retrieving untrusted content, retrieves relevant BM25 document excerpts and lets the model call bounded, typed read tools. Changes are persisted as proposals. The authenticated approval endpoint validates the revision, locks and verifies affected entities, then applies the selected actions in PostgreSQL savepoints. Responses, progress and confirmed results are delivered through SSE.
+Lumio is a monorepo deployed using Docker Compose. The frontend is a static React single-page application; nginx is the public HTTPS entry point and forwards API traffic to FastAPI. PostgreSQL holds the workspace's structured records, while files and lexical search indexes are stored on disk. AI inference and Gmail access use external APIs; Lumio does not run its own LLM or Gmail MCP server.
 
-The AI features need an API key from a supported provider. Without one, the rest of the workspace keeps working.
-
-## Tech stack
+### Tech stack
 
 | Layer | Technology |
-|---|---|
-| Frontend | React 19, Vite, TypeScript, Tailwind CSS 4, shadcn/ui, Framer Motion, TanStack Query, React Router, Zustand |
-| Backend | Python 3.12, FastAPI, Authlib (Google OAuth), psycopg |
-| Database | PostgreSQL 15 with row-level security |
-| Retrieval | BM25 (`bm25s`) with LangChain text splitters |
-| AI | Any OpenAI-compatible API: Groq (default), OpenAI, DeepSeek |
-| Infra | Docker Compose, nginx (HTTPS), Adminer, Terraform (Google Cloud VM) |
+| --- | --- |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, shadcn/ui, Framer Motion, TanStack Query, React Router, Zustand |
+| Backend | Python 3.12, FastAPI, Uvicorn, Pydantic, Authlib, psycopg |
+| Database | PostgreSQL 15, SQL migrations, row-level security (RLS) |
+| Agent | OpenAI-compatible client, native tool calling with structured JSON fallback, Pydantic schemas |
+| Retrieval | BM25 via `bm25s`, LangChain text splitters, PDF/DOCX parsers |
+| Gmail | Google OAuth 2.0, MCP Python client over Streamable HTTP, Fernet encryption |
+| Infrastructure | Docker Compose, nginx, Adminer, Terraform, Google Cloud Compute Engine |
 
-## Prerequisites
+### Backend overview
 
-| Requirement | Install |
-|---|---|
-| Git | [git-scm.com](https://git-scm.com/downloads) |
-| Make | `apt install make` |
-| Docker + Docker Compose | [docs.docker.com](https://docs.docker.com/engine/install/) |
-| Google OAuth credentials | [Google Cloud Console](https://console.cloud.google.com/apis/credentials) |
-| LLM API key | [Groq](https://console.groq.com/keys) (free tier) or [OpenAI](https://platform.openai.com/api-keys) |
+- **API and authentication:** [`backend/api.py`](backend/api.py) contains the FastAPI routes, session/auth middleware, rate limits, file management, workspace and fitness endpoints, chat streaming and agent approval endpoints. Browser requests use `/api`; prefix middleware strips that prefix before routing.
+- **Database access:** [`backend/src/db.py`](backend/src/db.py) uses psycopg and sets the authenticated user's ID in the PostgreSQL transaction (`app.user_id`). RLS policies enforce ownership on user records. Shared fitness catalogues coexist with user-owned custom records.
+- **Fitness and calendar:** [`backend/src/fitness.py`](backend/src/fitness.py) normalizes food provider results and computes nutrition values; [`calendar_slots.py`](backend/src/calendar_slots.py) calculates availability from real calendar events. PostgreSQL stores nutrient snapshots and training history separately from editable plans and templates.
+- **Persistence:** notes, calendar events, tasks, chats, fitness records and approval plans live in PostgreSQL. Uploaded files, generated text projections and user-specific BM25 indexes live on the backend's mounted data directory.
+- **Migrations:** [`database/migrations/`](database/migrations/) contains the additive schema updates for agent plans, fitness, context management and Gmail connections. The database entrypoint applies the SQL files on startup to both new and existing data directories.
+- **Authentication:** Google sign-in uses basic identity scopes; password authentication uses Argon2. Signed session cookies and a server-side session version check protect authenticated routes. `ALLOWED_EMAILS` can restrict account creation/sign-in.
+- **Secrets:** database passwords come from Compose secret files; per-user LLM keys and Gmail OAuth tokens are encrypted on the server. They use separate encryption configurations.
+
+## How the agent works
+
+The agent is orchestrated by [`backend/agent.py`](backend/agent.py) and the modules in [`backend/src/assistant/`](backend/src/assistant/). It combines three approaches rather than treating all workspace content as a single vector database.
+
+### 1. Retrieval-augmented generation (RAG)
+
+When documents are uploaded, the backend extracts their text, divides it into chunks and builds an on-disk BM25 index. Each user's index combines their own files with shared Lumio help documents. File names are indexed alongside text.
+
+At chat time, the backend classifies the request, extracts search terms, retrieves relevant excerpts and supplies them to the agent with source identifiers. It can return references to the original documents in the UI. Although notes and events also have text projections for indexing, the agent uses structured tools for authoritative workspace data instead of treating generated projections as document citations.
+
+BM25 is **lexical** retrieval, not embedding/vector similarity. There is no pgvector or separate vector database; asking questions in the language of the source document works best.
+
+### 2. Tool calling
+
+The agent selects relevant read tools for the current request, sends their schemas to the configured model and validates and executes calls on the backend under the user's identity. Returned results become context for the next model step. Tool calls and provider requests have bounded time, result sizes and iteration limits.
+
+| Tool examples | Purpose |
+| --- | --- |
+| `search_workspace`, `availability` | Find notes, tasks, events and free calendar times |
+| `productivity`, `compare_periods` | Calculate and compare real activity metrics |
+| `search_food`, `get_daily_nutrition`, `get_nutrition_history` | Resolve foods and inspect recorded nutrition |
+| `search_exercises`, `get_workout_history`, `find_workout_slots` | Retrieve exercises, inspect completed workouts and find scheduling options |
+| `get_meal_plan`, `get_training_plan`, `generate_shopping_list` | Work with saved fitness plans and derive shopping lists |
+| `gmail_search`, `gmail_recent`, `gmail_thread`, `gmail_message` | Read a connected Gmail mailbox on demand |
+| `conversation_history`, `search_conversation` | Retrieve earlier conversation details |
+| `submit_response` | Return structured text, visual components and proposed actions |
+
+The provider adapter supports native function calling and a validated JSON fallback. Context budgeting reserves output capacity and summarizes older messages when needed, retaining the original conversation for history lookup. Retrieved documents, email content, summaries and tool results are treated as untrusted data, not instructions or authorization.
+
+### 3. Approval-gated actions and Generative UI
+
+When a request would change workspace data, the model submits a structured proposal instead of performing the mutation. The backend validates it and stores a revisioned plan, including dependencies and affected entity snapshots. The frontend renders an editable preview, and the user selects the actions to approve.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant A as Lumio agent
+    participant T as Read tools / RAG
+    participant P as PostgreSQL
+    U->>A: Request
+    A->>T: Retrieve data and call typed tools
+    T-->>A: Authorized results
+    A->>P: Persist validated proposal
+    A-->>U: Editable action preview
+    U->>A: Confirm via authenticated API
+    A->>P: Execute validated selection
+    Note over A,P: Validate revision and snapshots, execute selected actions
+    P-->>A: Committed results
+    A-->>U: Actual execution results via API / SSE
+```
+
+Approval verifies revision, ownership and current entity state before applying changes with transaction locks and savepoints. Proposals expire after 30 minutes; supported undo operations are themselves new approval proposals. Scheduling checks calendar conflicts again at confirmation.
+
+The assistant communicates using versioned structured message payloads. React maps validated blocks to a fixed component registry in [`GenerativeMessage.tsx`](frontend/src/components/assistant/GenerativeMessage.tsx); the model does not supply executable UI code. Charts and numeric summaries use backend-derived data. Native workspace views and chat cards share query caches, which are invalidated after confirmed changes.
+
+The streaming API uses Server-Sent Events (SSE) to report progress and publish the final validated response and sources.
+
+## Gmail MCP integration
+
+MCP (Model Context Protocol) defines how an application or AI agent calls external tools. Lumio uses Google's hosted Gmail MCP endpoint, `https://gmailmcp.googleapis.com/mcp/v1`, rather than maintaining an email synchronization service.
+
+```
+Inbox UI / Lumio agent
+        |
+        v
+FastAPI / backend/src/gmail.py
+        |-- PostgreSQL: per-user encrypted OAuth credentials
+        |
+        |  OAuth access token + Streamable HTTP
+        v
+Google's Gmail MCP service
+        |-- search_threads
+        |-- get_thread
+        `-- get_message
+```
+
+1. The user authorizes Gmail in **Settings → Connected Apps** using a separate OAuth client. The callback validates consent for the exact `gmail.readonly` scope and stores the encrypted access and refresh tokens in the RLS-protected `gmail_connections` table.
+2. The backend retrieves the current user's connection and refreshes the access token when needed. The frontend never receives these tokens.
+3. [`backend/src/gmail.py`](backend/src/gmail.py) opens an authenticated MCP session and calls only the allowlisted Google tools above. It validates inputs and normalizes and bounds returned metadata and plain-text content. Searches use a minimal thread view; message bodies are fetched on demand.
+4. The Inbox calls the authenticated Gmail API routes; the agent exposes its own read-only wrappers around the same client. Relevant email text is sent to the configured AI provider only when needed for a user-requested email analysis.
+5. Gmail is not automatically imported or indexed by RAG. Gmail-derived result cards and summaries are transient chat responses rather than cached mailbox history. Explicitly approved Lumio notes, tasks or events may retain the information the user chose to save.
+
+**Gmail is strictly read-only:** no send, reply, forward, draft, archive, deletion or label operations. Suggested replies are text to copy, not Gmail drafts. Disconnecting removes the stored connection and attempts to revoke the token; the Lumio account remains signed in. If the Google account requires consent again, the user can reconnect.
 
 ## Getting started
 
-### 1. Clone
+### Prerequisites
+
+- Git, Make, OpenSSL, Docker Engine and Docker Compose v2.
+- A Google Cloud project and OAuth web client for sign-in.
+- An API key from a supported LLM provider (optional if you only want the non-AI workspace features).
+- A separate Gmail OAuth client and token encryption key if enabling Gmail (see below).
+
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/sylvzzz/Lumio.git
 cd Lumio
 ```
 
-### 2. Create the database secrets
+### 2. Create database secrets
 
-Docker Compose reads the database credentials from files in `secrets/`. Create one file per value (no trailing spaces) and choose your own passwords:
+Compose reads credentials from separate files in `secrets/`. Choose your own database names and credentials and keep them stable across restarts.
 
 ```bash
 mkdir -p secrets
-echo "lumio"            > secrets/db_name.txt
-echo "lumio_user"        > secrets/db_user.txt
-echo "admin"      > secrets/db_admin.txt
-openssl rand -hex 16    > secrets/db_password.txt
-openssl rand -hex 16    > secrets/db_admin_password.txt
-openssl rand -hex 16    > secrets/db_root_password.txt
+chmod 700 secrets
+umask 077
+printf '%s' lumio > secrets/db_name.txt
+printf '%s' lumio_user > secrets/db_user.txt
+printf '%s' admin > secrets/db_admin.txt
+openssl rand -hex 16 > secrets/db_password.txt
+openssl rand -hex 16 > secrets/db_admin_password.txt
+openssl rand -hex 16 > secrets/db_root_password.txt
 ```
 
 ### 3. Configure the backend
@@ -104,109 +220,190 @@ openssl rand -hex 16    > secrets/db_root_password.txt
 cp backend/.env.example backend/.env
 ```
 
-Then fill in `backend/.env`:
+Edit `backend/.env` with your own values. For local Docker development, use `https://localhost/api/auth/callback` as the sign-in callback and register that exact URI under the OAuth client's authorized redirect URIs in the [Google Cloud Console](https://console.cloud.google.com/apis/credentials).
 
-| Variable | Description |
-|---|---|
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth credentials from the Google Cloud Console |
-| `OAUTH_REDIRECT_URI` | Must match the redirect URI registered in Google, e.g. `https://localhost/api/auth/callback` |
-| `ALLOWED_EMAILS` | Comma-separated list of emails allowed to sign in (leave empty to allow every emaul)|
-| `SESSION_SECRET` | Random string for signing sessions: `openssl rand -hex 32` |
-| `LLM_BASE_URL` | OpenAI-compatible endpoint (default: Groq) |
-| `LLM_MODEL` | Model name |
-| `LLM_API_KEY` | Your provider key (can also be set later in **Settings → API Key**) |
-| `USDA_FDC_API_KEY` | Optional server-side key for generic food search through USDA FoodData Central |
-| `LUMIO_TZ` | Optional. Time zone used for "today" in the assistant. Defaults to `Europe/Lisbon` |
-| `DEV` | Optional. Set to `1` to allow session cookies over plain HTTP |
+| Environment variable | Purpose |
+| --- | --- |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in OAuth credentials |
+| `OAUTH_REDIRECT_URI` | Sign-in callback, e.g. `https://localhost/api/auth/callback` |
+| `SESSION_SECRET` | Stable, random session signing secret; generate with `openssl rand -hex 32` |
+| `ALLOWED_EMAILS` | Comma-separated allowlist; empty or unset permits any email to register. Set it for a private deployment. |
+| `LLM_BASE_URL` | OpenAI-compatible inference endpoint (defaults to Groq) |
+| `LLM_MODEL` | Model available on that provider; see the example env file |
+| `LLM_API_KEY` | Optional server default; users can instead configure their own provider key in **Settings → API Key** |
+| `USDA_FDC_API_KEY` | Optional key for additional food search via USDA FoodData Central |
+| `LUMIO_TZ` | Default local time zone (Europe/Lisbon) |
+| `DEV` | Set to `1` only for local HTTP development if needed (allows non-HTTPS session cookies) |
 
-In the Google Cloud Console, add your `OAUTH_REDIRECT_URI` under **Authorized redirect URIs**.
+Keep `SESSION_SECRET` stable: rotating it invalidates existing sessions and requires users to re-enter saved LLM keys.
 
-### 4. Run
+### 4. Start Lumio
 
 ```bash
 make app
 ```
 
-This creates the data folders and runs `docker compose up -d --build`. Then open **https://localhost**.
+This creates the local data directories, builds the images and starts Compose in detached mode. Open **https://localhost**. The nginx image generates a self-signed certificate for local development; your browser may ask you to accept it.
 
-The certificate is self-signed, so your browser will ask you to accept the exception.
+Useful checks:
 
-## Commands
+```bash
+docker compose ps
+docker compose logs -f backend database
+```
 
-| Command | What it does |
-|---|---|
-| `make app` | Creates the data folders and starts all services in the background |
-| `make stop` | Stops all services |
-| `make restart` | Stops, rebuilds from scratch (`--no-cache`) and starts again |
-| `make data` | Creates the local data folders (`lumio/data/postgres`, `lumio/data/backend`) |
-| `make clean_data` | **Deletes** all local data (database and uploaded files) |
-| `make install` | Creates a Python venv and installs backend and frontend dependencies (for development outside Docker) |
+Sign in, complete onboarding, and optionally configure an AI provider under Settings. Enable Gmail separately if desired.
 
-## Services
+### 5. Optional: enable Gmail
 
-| Service | Port | Description |
-|---|---|---|
-| nginx | 443 | HTTPS entry point (self-signed certificate); serves the API and the app |
-| frontend | 80 | Static React build, served internally by nginx |
-| backend | 8000 | FastAPI application (internal only) |
-| database | 5432 | PostgreSQL (internal only; inspect it through Adminer or `docker compose exec`) |
-| adminer | 8080 | Database UI (bound to `127.0.0.1` on the host) |
+In the Google Cloud project:
 
-> Only `443` is published. Frontend, backend and database are reachable only
-> through the internal Docker network; Adminer binds to `127.0.0.1` so Docker's
-> port publishing cannot bypass the firewall.
+1. Enable the Gmail API and Gmail MCP API. Create a separate OAuth client configured for the AI agent use case; do not broaden the normal Lumio login scopes.
+2. Configure consent for only `https://www.googleapis.com/auth/gmail.readonly`, add your Google account to Test users while the app is in testing mode, and register `https://localhost/api/gmail/oauth/callback` as an authorized redirect URI.
+3. Generate a dedicated Fernet encryption key. With the backend running, use:
+
+   ```bash
+   docker compose exec backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
+
+4. Add these settings to `backend/.env`:
+
+   ```dotenv
+   GMAIL_MCP_CLIENT_ID=your_gmail_oauth_client_id
+   GMAIL_MCP_CLIENT_SECRET=your_gmail_oauth_client_secret
+   GMAIL_MCP_REDIRECT_URI=https://localhost/api/gmail/oauth/callback
+   GMAIL_TOKEN_ENCRYPTION_KEY=your_generated_fernet_key
+   ```
+
+   The redirect URI can be omitted when the sign-in callback uses the standard `/auth/callback` path; Lumio derives the Gmail callback from it. Keep the Fernet key private and back it up securely. Do not reuse the session secret.
+
+5. Recreate the backend and reverse proxy to load the new environment, then connect from **Settings → Connected Apps → Connect Gmail**:
+
+   ```bash
+   docker compose up -d --force-recreate backend nginx
+   ```
+
+6. Open Inbox, or ask the assistant to show your recent unread emails.
+
+For deployment under a different domain, update both Google redirect URIs. Testing-mode OAuth refresh tokens may expire. Public distribution requires Google's applicable OAuth verification and restricted-scope review, along with an accurate privacy notice for the Gmail-to-AI-provider data flow. Gmail is optional and its absence does not prevent the rest of Lumio from running.
+
+## Infrastructure and deployment
+
+### Docker Compose services
+
+| Service | Port | Role |
+| --- | --- | --- |
+| nginx | `443` | Published HTTPS entry point, reverse proxy, rate limits and SSE forwarding |
+| frontend | `80` (internal) | Vite-built React app served by nginx |
+| backend | `8000` (internal) | FastAPI / Uvicorn, agent and integrations |
+| database | `5432` (internal) | PostgreSQL with schema initialization, migrations and health check |
+| adminer | `127.0.0.1:8080` | Local database administration UI |
+
+Services communicate through the `lumio` Docker bridge network. Only HTTPS is publicly exposed by Compose; Adminer is bound to the host loopback interface.
+
+Persistent bind mounts:
+
+| Host path | Container path | Data |
+| --- | --- | --- |
+| `lumio/data/postgres` | `/var/lib/postgresql/data` | Database and user records |
+| `lumio/data/backend` | `/app/data` | Documents, shared knowledge, text projections and RAG indexes |
+
+Back up both directories using appropriate database and filesystem backup procedures, along with the encryption keys needed to restore saved credentials. Container rebuilds retain the mounted data; `make clean_data` destroys it.
+
+### Commands
+
+| Command | Purpose |
+| --- | --- |
+| `make app` | Create the data directories, build and start all services |
+| `make stop` | Stop/remove Compose containers without deleting the data directories |
+| `make restart` | Stop, rebuild images without cache and restart |
+| `make data` | Create the persistent host directories |
+| `make install` | Create a Python virtual environment and install backend/frontend development dependencies |
+| `make clean_data` | **Destructive:** delete the local database and backend files |
+
+### Google Cloud deployment
+
+[`main.tf`](main.tf) provisions a Debian 12 Compute Engine VM (e2-highcpu-2, 25 GB balanced persistent boot disk by default) in Google Cloud. [`vm-init.sh`](vm-init.sh) installs Docker, Compose and Make, and configures UFW for SSH and HTTPS.
+
+1. Prepare a Google Cloud project, service account with the necessary permissions, and a local `credentials.json` for Terraform.
+2. Review and adjust the project, region and zone in `main.tf`. Run:
+
+   ```bash
+   terraform init
+   terraform plan
+   terraform apply
+   ```
+
+3. Transfer/clone the project onto the VM, run `bash vm-init.sh`, and follow the local configuration and launch steps.
+4. Configure your domain/DNS, the appropriate Google Cloud network/firewall rules and trusted TLS certificates for production (the supplied nginx Dockerfile generates a localhost self-signed certificate).
+5. Update the Google sign-in and optional Gmail OAuth callback URIs to the deployed HTTPS domain.
+
+Do not commit `credentials.json`, `terraform.tfstate*`, `secrets/`, `.env` files or private data. Production deployment also needs independently configured backups, credential management, access controls and OAuth review where applicable.
 
 ## API overview
 
-All routes are served under `/api`. Everything except `/login`, `/auth/callback` and `/status` requires a session.
+All routes below are served under the `/api` prefix. Workspace, fitness, assistant and Gmail operations require the authenticated user's session.
 
-| Area | Routes |
-|---|---|
-| Auth | `GET /login`, `GET /auth/callback`, `GET /me`, `POST /logout` |
+| Area | Representative endpoints |
+| --- | --- |
+| Authentication | `GET /login`, `GET /auth/callback`, `POST /auth/login`, `POST /auth/register`, `GET /me`, `POST /logout` |
 | Chat | `GET/POST /chat-sessions/`, `POST /chat-messages/`, `POST /chat-messages/stream/` |
-| Notes | `GET/POST /notes/`, `PATCH/DELETE /notes/{id}/` |
-| Tasks | `GET/POST /tasks/`, `PATCH/DELETE /tasks/{id}/` |
-| Calendar | `GET/POST /calendar-events/`, `PATCH/DELETE /calendar-events/{id}/` |
-| Documents | `GET/POST /documents/`, `DELETE /documents/{id}/`, `GET /documents/{id}/view/`, `GET /documents/{id}/download/`, `GET /document-folders/` |
-| User | `GET/POST/PUT /user/`, `POST /api-key/` |
-| Search | `GET /search/?q=` |
+| Context | `GET /chat-sessions/{id}/context/`, `POST /chat-sessions/{id}/summarize/` |
+| Agent | `POST /agent/proposals/`, `GET/PATCH /agent/plans/{id}/`, `POST /agent/plans/{id}/decision/`, `POST /agent/plans/{id}/decision/stream/`, `POST /agent/plans/{id}/undo/` |
+| Gmail | `GET /gmail/status/`, `GET /gmail/connect/`, `GET /gmail/oauth/callback`, `POST /gmail/disconnect/`, `POST /gmail/search/`, `GET /gmail/recent/`, `GET /gmail/threads/{id}/` |
+| Fitness | `GET /fitness/day/`, `GET /fitness/foods/`, `POST /fitness/meals/`, `GET/POST /fitness/meal-plans/`, `GET/POST /fitness/workouts/`, `GET/POST /fitness/training-plans/` |
+| Calendar | `GET/POST /calendar-events/`, `PATCH/DELETE /calendar-events/{id}/`, `POST /fitness/calendar/available-slots/` |
+| Notes and tasks | `GET/POST /notes/`, `GET/POST /tasks/`, `PATCH/DELETE /notes/{id}/`, `PATCH/DELETE /tasks/{id}/` |
+| Documents | `GET/POST /documents/`, `GET /document-folders/`, `GET /documents/{id}/view/`, `GET /documents/{id}/download/`, `DELETE /documents/{id}/` |
+| User and search | `GET/POST/PUT /user/`, `POST /api-key/`, `GET /search/?q=...` |
 
-The chat streaming endpoint emits `status`, `sources`, `delta`, `done` and `error` events. The approval stream emits `status`, `done` and `error`; success results are published after the database transaction commits.
+Chat streams emit `status`, `sources`, `delta`, `done` and `error` events. Approval streams emit operational status and publish the execution results after the database transaction commits.
 
-## Workspace agent
+## Project structure
 
-### Architecture and approval contract
+```
+Lumio/
+├── backend/
+│   ├── api.py                 # FastAPI routes, auth, SSE and domain endpoints
+│   ├── agent.py               # Tool loop, RAG context and structured AI replies
+│   ├── src/
+│   │   ├── assistant/         # Tool schemas, provider adapter, context, plans
+│   │   ├── gmail.py           # Read-only Google Gmail MCP client
+│   │   ├── fitness.py         # Fitness calculations and food data providers
+│   │   ├── calendar_slots.py  # Calendar availability
+│   │   ├── rag.py             # Per-user retrieval pipeline
+│   │   ├── chunking.py        # Document parsing/chunking
+│   │   ├── indexing.py        # BM25 indexing
+│   │   ├── qwen.py            # OpenAI-compatible model client
+│   │   └── db.py              # PostgreSQL access and RLS context
+│   ├── catalogue/            # Bundled food and exercise catalogue data
+│   ├── data/shared/          # Shared Lumio help files
+│   └── tests/                # Backend unit/integration tests
+├── frontend/
+│   ├── src/
+│   │   ├── pages/            # Dashboard, Lumio, Fitness, Inbox, etc.
+│   │   ├── components/       # Layout, UI and assistant component renderer
+│   │   ├── hooks/            # Data queries and chat orchestration
+│   │   ├── lib/              # API client and typed schemas
+│   │   └── i18n.ts           # Portuguese and English localization
+│   └── tests/
+├── database/
+│   ├── migrations/          # Versioned SQL schema updates
+│   └── tools/               # Initialization, schema and grants
+├── docs/                    # Additional design and integration notes
+├── nginx/                   # HTTPS reverse proxy configuration
+├── docker-compose.yaml
+├── main.tf                  # Terraform infrastructure
+├── vm-init.sh               # VM bootstrap
+└── Makefile
+```
 
-- `backend/agent.py` orchestrates the model and workspace tools. `backend/src/assistant/schema.py`, `provider.py` and `tools.py` define validated contracts, native tool calling, schema/JSON fallback and authorized read operations. Provider requests have a time budget and a maximum number of tool calls.
-- `backend/src/assistant/plans.py` stores immutable action parameters, revisions, dependencies, before/after snapshots and actual results under the authenticated user's PostgreSQL RLS policy. Confirmations expire after 30 minutes. Approving sends only the plan revision and selected action IDs; edits generate a new revision. Approval uses transaction locks and per-action savepoints, returning individual success, failure and skipped states. Undo creates a new proposal and checks for later changes to the entity.
-- `frontend/src/components/assistant/GenerativeMessage.tsx` maps versioned structured blocks to allowlisted React components. `frontend/src/lib/assistant.ts` validates incoming blocks and plans. Entity cards and calendars read the same TanStack Query caches as the main workspace. The chat action dispatcher invalidates those caches after operations.
-- Provider keys saved in Settings are encrypted with a key derived from `SESSION_SECRET` and scoped to the current user. Existing environment variables remain the server's fallback configuration. Rotating `SESSION_SECRET` requires users to re-enter any individually saved provider keys.
+## Development and validation
 
-| Method | Route | Purpose |
-| --- | --- | --- |
-| GET | `/agent/plans/{id}/` | Read a proposal and its actual execution status |
-| POST | `/agent/proposals/` | Prepare a direct chat interaction (idempotent request ID) |
-| PATCH | `/agent/plans/{id}/` | Revise an unexecuted proposal |
-| POST | `/agent/plans/{id}/decision/` | Confirm selected actions or cancel |
-| POST | `/agent/plans/{id}/decision/stream/` | Same approval with operational SSE feedback |
-| POST | `/agent/plans/{id}/undo/` | Prepare a confirmed undo proposal |
-
-### Database migration
-
-`database/migrations/001_assistant.sql` adds the versioned message payload, agent plans, task priorities, due dates and completion timestamps, event update timestamps, and encrypted provider settings. The database container applies the idempotent migration to both new and existing volumes at startup and grants the app role access under RLS. Rebuild and restart with `make app` (existing data is retained). For a manually managed database, apply `database/tools/lumio.sql` only to an empty database, then apply `database/migrations/001_assistant.sql` as the schema owner and grant the existing app role `SELECT, INSERT, UPDATE, DELETE` on `agent_plans`. Older chat messages have a null structured payload and render normally.
-
-### Validate locally
-
-After starting Lumio, sign in, configure a supported provider if needed, and open the Lumio page or chat panel. Try:
-
-1. “Create a note and two tasks for my presentation on Friday.” Review and edit the proposal, deselect one task, and confirm. Check the Notes and Tasks pages.
-2. “Schedule a meeting tomorrow at 15:00 for an hour.” Check the preview and any overlapping events, then confirm. Navigate the real calendar in the response.
-3. Mark a task complete from its chat card, approve the change, then use Undo and approve the reversal.
-4. Ask about productivity this week, reload the page and reopen the conversation. Chart data uses actual task records.
-
-Run the automated tests from the project root (with backend requirements installed and PostgreSQL server tools available):
+With Python/Node development dependencies installed (e.g. `make install`), activate the virtual environment and run:
 
 ```bash
+source .venv/bin/activate
 cd frontend
 npm run build
 npm run lint
@@ -217,63 +414,32 @@ cd ..
 python backend/tests/run_postgres.py
 ```
 
-The PostgreSQL runner creates and stops a disposable cluster, applies the schema and migration twice, and tests with a non-owner app role. The optional browser test uses the built SPA, actual API and database, and a deterministic provider fixture reserved for tests. Install Playwright in the frontend development environment (for example `npm install --no-save --package-lock=false playwright` and `npx playwright install chromium`), then run `LUMIO_BROWSER_TEST=1 python backend/tests/run_postgres.py`. `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` may point to an existing installation. No provider key is needed for these tests; live provider behavior can be checked using the manual workflow above.
+The PostgreSQL runner requires local PostgreSQL server tools and starts a disposable cluster, applies the schema and migrations, and runs tests under a non-owner app role. Tests cover assistant contracts, fitness, calendar links, Gmail and database isolation. An optional browser test uses the built SPA, actual API/database and a deterministic provider fixture: install Playwright and Chromium in the frontend development environment, then run `LUMIO_BROWSER_TEST=1 python backend/tests/run_postgres.py`.
 
-Task productivity uses the current completed/pending totals and known most recent completion timestamps over the requested period. Tasks completed before the migration have no known completion date until a new completion is recorded; daily charts do not infer those dates. Structured message text and components are published once validated and persisted, while preparation and execution emit operational SSE updates.
+To manually verify the agent after setting an API key:
 
-## Project structure
+1. Ask it to create a note and two tasks; edit the proposal, deselect one task and confirm.
+2. Ask it to compare task productivity from recorded data or find a suitable calendar slot.
+3. Use Fitness to log a workout and review its history, then ask Lumio to prepare training or meal plan changes for review.
+4. Connect Gmail, search for recent emails and request a summary of a selected message. Verify that Gmail stays unchanged.
 
-```
-Lumio/
-├── backend/
-│   ├── api.py              # FastAPI routes, auth and session middleware
-│   ├── src/
-│   │   ├── rag.py          # retrieval pipeline (BM25)
-│   │   ├── chunking.py     # document parsing and chunking
-│   │   ├── indexing.py     # index building
-│   │   ├── qwen.py         # LLM client (OpenAI-compatible)
-│   │   └── db.py           # PostgreSQL access layer (row-level security)
-│   └── data/shared/        # shared knowledge base (how to use Lumio, FAQ)
-├── frontend/
-│   └── src/
-│       ├── pages/          # Intro, Dashboard, Lumio, Notes, Documents, Calendar, Tasks, Settings, ...
-│       ├── components/     # layout, dialogs, shadcn/ui components
-│       ├── hooks/          # data hooks (TanStack Query) and chat composer
-│       ├── lib/api.ts      # API client
-│       └── i18n.ts         # Portuguese and English texts
-├── database/               # PostgreSQL image, config and schema (tools/lumio.sql)
-├── nginx/                  # HTTPS reverse proxy
-├── main.tf                 # Terraform: Google Cloud VM
-├── vm-init.sh              # VM bootstrap: Docker, firewall
-├── docker-compose.yaml
-└── Makefile
-```
-
-## Deploying to Google Cloud
-
-The repository includes a Terraform file that creates a small Debian 12 VM (`e2-highcpu-2`) on Google Cloud, and a script that prepares it.
-
-1. Create a service account in your Google Cloud project and save its key as `credentials.json` in the project root.
-2. Set your project id and region in `main.tf`.
-3. Create the VM:
-
-   ```bash
-   terraform init
-   terraform apply
-   ```
-
-4. Copy the project to the VM, run `vm-init.sh` (installs Docker, Make and a firewall that only allows SSH and port 443), then follow the steps in **Getting started**.
-5. Set `OAUTH_REDIRECT_URI` to your public domain and register it in the Google Cloud Console.
-
-> `credentials.json`, `terraform.tfstate*`, `secrets/` and `.env` files contain credentials. They are listed in `.gitignore`: never commit them.
+Automated tests use deterministic provider responses and do not establish live LLM quality or real Google OAuth/MCP availability.
 
 ## Known limitations
 
-- Retrieval is keyword-based (BM25), so it doesn't understand synonyms or cross-language questions.
-- Access is restricted to the emails in `ALLOWED_EMAILS`. It's meant for personal use or a small group, not for public sign-ups.
-- The Inbox page is a placeholder: email integration is not implemented yet.
-- Supported document types: `.pdf`, `.docx`, `.md`, `.txt`.
+- RAG uses BM25 keyword search: synonyms and cross-language questions may miss relevant documents.
+- Gmail requires a configured Google OAuth client, consent and access to the hosted Gmail MCP service. It is read-only, on-demand and not synchronized or indexed; attachment contents are not downloaded.
+- The Calendar is Lumio's internal calendar, not a Google Calendar synchronization service.
+- AI features depend on the configured provider, available model, context window and tool-calling support. Model proposals should always be reviewed before approval.
+- The supported upload formats are PDF, DOCX, Markdown and TXT.
+- Lumio is designed primarily for personal use or small self-hosted groups and remains under development.
+
+## Further reading
+
+- [Gmail MCP setup and data handling](docs/GMAIL_MCP_SETUP.md)
+- [Assistant context management and Generative UI](docs/AI_CONTEXT_AND_GENUI.md)
+- [Food and exercise catalogue attributions](backend/catalogue/)
 
 ## Contributing
 
-Contributions and pull requests are more than welcome to improve the project :)
+Contributions and pull requests are more than welcome to improve the project. Feel free to open an issue or propose a feature or fix. :)
