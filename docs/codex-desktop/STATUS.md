@@ -10,6 +10,7 @@ This is a documentation-only handoff. No desktop app, MCP server/client or new t
 | D03 Desktop agent + local RAG + BYOK | pending | Reuse existing runtime where practical |
 | D04 MCP client and real starter connector | pending | Validate protocol/SDK and trust policy |
 | D05 Everyday workflows and optional tray | pending | Native actions, GenUI, reminders |
+| D05a Lumio Voice — local STT/TTS | pending | Follow 05-VOICE.md, test actual native audio in Windows and Linux |
 | D06 Windows/Linux packaging and tests | pending | Actual runtime and security validation |
 
 Platforms: Windows and Linux are requested. macOS is explicitly not required/tested. Keep local/cloud data separate, no automatic sync or whole-disk access. User explicitly does not want computer vision or simulated computer control; arbitrary terminal execution is excluded from this milestone. Optional background/system tray proposed off by default. Provider APIs external only with user's own key and explicit scope/disclosure. No shared fallback.
