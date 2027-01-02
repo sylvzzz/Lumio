@@ -8,11 +8,11 @@ Instead of switching between multiple apps, you can ask Lumio to find an email, 
 
 > Lumio is a personal, self-hostable project under active development. Contributions, feedback and pull requests are welcome. The interface supports English and Portuguese.
 
-## Screenshots
+## Dashboard preview
 
-| Dark mode | Light mode |
-| --- | --- |
-| ![Dark mode](img/dark.png) | ![Light mode](img/light.png) |
+![Lumio dashboard design preview](img/lumio-dashboard.jpg)
+
+*Illustrative preview of Lumio's planned dashboard design.*
 
 ## Table of contents
 
