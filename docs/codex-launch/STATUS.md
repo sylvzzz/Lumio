@@ -20,6 +20,7 @@ Use status values: **unknown**, **missing**, **partial**, **implemented (unverif
 | A01 | Audit/branch preservation and baseline | unknown | Audit checkout |
 | A02 | Premium shared shell, preferences/palette/Dashboard | unknown | Audit and compare actual UI |
 | A03 | Runtime, dependencies, regressions | unknown | Establish test baseline |
+| A04 / T13 | Strict per-user BYOK; no default/global provider key fallback | missing on inspected main (verify actual checkout) | Audit config/model factory + all user/worker inference; add mock isolation tests before public beta |
 | B01–B02 | Filesystem persistent lifecycle and UX | unknown | Check prior work and verify |
 | B03–B04 | Grounded retrieval + agent file tools | unknown | Check previous tools and RAG |
 | B05–B06 | Docs/Sheets persistent editors, versions, charts/import/export | unknown | Check editor/API and browser |
@@ -46,7 +47,7 @@ Use status values: **unknown**, **missing**, **partial**, **implemented (unverif
 | UI-06 Finance | pending | pending | pending | unknown |
 | UI-07 remaining routes | pending | pending | pending | unknown |
 
-## Validation evidence (T01–T12, gates 1–4)
+## Validation evidence (T01–T13, gates 1–4)
 
 | Suite / command | Environment (fixture / real isolated / opt-in external) | Status / pass-fail-skip | Evidence |
 | --- | --- | --- | --- |

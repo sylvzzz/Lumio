@@ -36,4 +36,6 @@ These are owner-approved design compositions, **not screenshots of the deployed 
 
 One workspace, one assistant. The user can connect apps, understand information, act on a request with approval, see the result as structured interactive UI, organize files, create/edit documents and spreadsheets, plan their day, track fitness and manage their money. The dashboard and every destination look intentionally designed as one product. Less managing. More you.
 
+**Public beta billing rule (P0):** Lumio is strictly Bring Your Own Key (BYOK). Every user-owned AI call, including background jobs, must use that user's configured provider/key; no global environment/default key fallback. Manual non-AI features must remain usable without a key. See A04 and T13 for mandatory implementation and tests.
+
 **Definition of done:** the real app works on desktop and mobile, in both languages and both themes; every required feature has stable API/state behavior and tests; actual screenshot comparisons show the visual direction is achieved; instructions allow maintainers to run and validate it. No fake availability, fake action results, dummy production values or hidden unfinished flows.
